@@ -1,6 +1,11 @@
 # Changelog
 
-## 0.2.0 — milestone 2 (not yet tested in Logic)
+## 0.2.0 — milestone 2 (built and tested in Logic 2026-12-05)
+
+- Logic test result (Bryn, Intel Mac with macOS 12.7.8 and Logic 10.7.8): "everything works". Note: with Logic's cycle on and
+  Tempo From: Notes, the drums stop at the start of each cycle until the next Clock Note; with cycle off, tapping works as
+  described. CI (run 47548711792): engine test 148,201 checks, plugin-layer check 9,163 checks, auval succeeded (aumi),
+  pluginval level 5 passed (AU and VST3).
 
 - Incoming MIDI notes as gate sources (Note A to D, Any Note), as the clock (Tempo From: Notes, one Clock Note per beat, Follow:
   Smart or Run/Stop) and as Reset (Reset Note), with Listen on and Pass On (All / Unused / None).

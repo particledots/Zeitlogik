@@ -4,8 +4,15 @@ An original AU MIDI effect for Logic Pro: a clock generator with seven related o
 every output playing MIDI notes. Inspired by the Instruō glōc and eãs Eurorack modules. It is not a copy, contains no Instruō
 code or artwork, and is not affiliated with Instruō. Their manuals were used only to understand what the controls do.
 
-Status: **version 0.2.0 (milestone 2 of 2: incoming MIDI notes and factory presets) is built and waiting for its Logic test.**
-Version 0.1.0 (milestone 1) is finished: tested in Logic on both Macs on 2026-12-05.
+Status: **version 0.2.0 is finished (both milestones): tested in Logic on the Intel Mac on 2026-12-05.** Version 0.1.0
+(milestone 1) was tested in Logic on both Macs the same day.
+
+Milestone 2 test result (Bryn, Intel Mac with macOS 12.7.8 and Logic 10.7.8): "everything works". The test list covered
+reopening a project saved by 0.1.0, the five presets, a held key with Keys against the clock, stuck notes on an organ (stop and
+bypass with a key held), tapped notes as the clock with Follow: Smart, and Follow: Run/Stop. One thing to know: with Logic's
+**cycle** on and **Tempo From: Notes**, the drums stop at the start of each cycle (they wait for the next Clock Note); with cycle
+off, tapping works as described. CI (run 47548711792): engine test 148,201 checks, plugin-layer check 9,163 checks, auval
+succeeded (aumi, Apple silicon and Intel), pluginval level 5 passed (AU and VST3).
 
 Milestone 1 test result (Bryn, M4 Mac mini with macOS Tahoe and Logic 11.2.2, and Intel Mac with macOS 12.7.8 and Logic
 10.7.8): tested on both Macs, and each step worked as described on both. The test list covered install, the first-load drum
@@ -98,7 +105,9 @@ Play or sequence notes on the zeitlogik track and they can open the gates, be th
   beat. Notes 0.1 to 3 seconds apart are measured (600 to 20 BPM); closer ones are ignored.
 - **Follow: Smart** (default) averages steady notes, slides to a new tempo over about a beat and carries on if the notes stop.
   **Run/Stop** takes each note's tempo at once, and when the next note does not come it finishes the beat and stops; the next note
-  carries on. A start, jump or cycle in Logic waits for the next Clock Note.
+  carries on. A start, jump or cycle in Logic waits for the next Clock Note. So with Logic's cycle on, the drums stop at the
+  start of each lap until a Clock Note arrives, even on Smart: when tapping by hand, turn cycle off; a sequenced clock with a
+  note on the first beat of the cycle plays through.
 - **Reset Note** (default Off) does what the Reset button does: the clocks start again on the next beat (or on that beat, if the
   note is on it).
 - **Pass On**: **Unused** (default) holds back the notes zeitlogik uses (patched note sources, the Clock Note, the Reset Note), so
@@ -177,6 +186,7 @@ saved with the project.
 
 - The eãs manual's audio-rate tricks (ring modulation, 1-bit tones): a MIDI effect cannot do them; possibly a separate audio
   effect.
+- With Tempo From: Notes and Follow: Smart, carry on through Logic's cycle instead of waiting for the next Clock Note.
 
 ## Folders
 
