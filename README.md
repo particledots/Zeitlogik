@@ -4,8 +4,15 @@ An original AU MIDI effect for Logic Pro: a clock generator with seven related o
 every output playing MIDI notes. Inspired by the Instruō glōc and eãs Eurorack modules. It is not a copy, contains no Instruō
 code or artwork, and is not affiliated with Instruō. Their manuals were used only to understand what the controls do.
 
-Status: **version 0.1.0 (milestone 1 of 2): built and checked automatically; not yet tested in Logic.** Milestone 2 (incoming
+Status: **version 0.1.0 (milestone 1 of 2) is finished: tested in Logic on both Macs on 2026-12-05.** Milestone 2 (incoming
 MIDI notes and factory presets) has not been started; its controls are on the panel, dimmed.
+
+Milestone 1 test result (Bryn, M4 Mac mini with macOS Tahoe and Logic 11.2.2, and Intel Mac with macOS 12.7.8 and Logic
+10.7.8): tested on both Macs, and each step worked as described on both. The test list covered install, the first-load drum
+pattern, stop and cycle, Spread and Probability, the logic gates, locks, the internal tempo with Tap and Run, stuck notes on an
+organ (note change, bypass, stop, removing the plugin) and save and reopen. Internal tempo with Run: Free keeps the drums playing
+while Logic is stopped; no stuck notes; resizing works well. "All seems good". CI (run 47543360809): engine test 144,297 checks,
+plugin-layer check 9,019 checks, auval succeeded (aumi, Apple silicon and Intel), pluginval level 5 passed (AU and VST3).
 
 ## Install and first sound
 
@@ -46,8 +53,8 @@ One clock becomes seven related outputs. **Spread** has nine positions (from the
   does.
 - **Tempo from Logic** (default): locked to Logic's tempo and song position, including cycle and count-in. Stopped means silent.
 - **Tempo from Internal**: its own tempo (30 to 300), set with the knob or **Tap** (two or more taps; the clock slides to the new
-  tempo over a beat). **Run: With Logic** plays only while Logic plays; **Free** also keeps going while Logic is stopped (as far
-  as Logic keeps the plugin running; to be confirmed in the milestone 1 test).
+  tempo over a beat). **Run: With Logic** plays only while Logic plays; **Free** also keeps going while Logic is stopped (tested with
+  the zeitlogik track selected).
 - **Reset**: the clocks start again on the next beat. **Reset every** 1, 2, 4 or 8 bars does it for you, the same on every pass.
   A stop, jump or cycle locks back to the song's bars.
 - **Locks and modes.** In **Lock Program** click an output's lock lamp to capture what it is doing now (its note value, chance
@@ -82,7 +89,8 @@ Scripter is needed.
   Sound Off end the notes.
 - Changing an output's note, channel or on/off while it is sounding ends the old note at once.
 - Two outputs on the same note and channel: a new hit retriggers it, and the last output holding it ends it.
-- Once the plugin is removed, Logic no longer runs it, so it can send nothing more (to be confirmed in the milestone 1 test).
+- Once the plugin is removed, Logic no longer runs it, so it can send nothing more; in the milestone 1 test nothing was left
+  droning after removing it while it played.
 
 ## Timing and limits
 

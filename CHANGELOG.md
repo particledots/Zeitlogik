@@ -1,6 +1,11 @@
 # Changelog
 
-## 0.1.0 — milestone 1 (built; Logic test still to come)
+## 0.1.0 — milestone 1 (built and tested in Logic 2026-12-05)
+
+- Logic test result (Bryn, M4 Mac mini with Logic 11.2.2 and Intel Mac with macOS 12.7.8 and Logic 10.7.8): each step worked as
+  described on both Macs; Run: Free keeps playing while Logic is stopped; no stuck notes; resizing works well. CI (run
+  47543360809): engine test 144,297 checks, plugin-layer check 9,019 checks, auval succeeded (aumi), pluginval level 5 passed
+  (AU and VST3).
 
 First build.
 
