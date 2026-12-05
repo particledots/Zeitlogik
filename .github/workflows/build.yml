@@ -1,0 +1,273 @@
+name: Build zeitlogik
+
+# Runs automatically every time code is pushed, and can also be started by hand
+# from the Actions tab ("Run workflow").
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  engine-test:
+    name: Engine self-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run the engine test
+        run: |
+          set +e
+          ( cmake -S . -B build-test -DZEITLOGIK_BUILD_PLUGIN=OFF -DCMAKE_BUILD_TYPE=Release \
+            && cmake --build build-test -j 4 \
+            && ctest --test-dir build-test --output-on-failure -V ) > engine-test.log 2>&1
+          code=$?
+          tail -n 40 engine-test.log
+          # Result is also written as annotations (shown on the run page and readable through the API).
+          if [ $code -ne 0 ]; then
+            echo "::error::ENGINE-TEST: failed (exit code $code)"
+            grep -E "error|FAIL|engine tests:" engine-test.log | head -15 | while IFS= read -r line; do echo "::error::ENGINE-TEST: $line"; done
+            exit 1
+          fi
+          grep -hE "engine tests:|stuck-note fuzz|logic:|block sizes:|drift|limits:" engine-test.log | head -n 9 | sed 's/^[0-9]*: //' \
+            | while IFS= read -r line; do echo "::notice::ENGINE-TEST: $line"; done
+
+  plugin-check:
+    name: Plugin-layer check (no host)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run ZeitlogikCheck
+        run: |
+          set +e
+          ( sudo apt-get update \
+            && sudo apt-get install -y libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev \
+                 libfreetype-dev libfontconfig1-dev libgl1-mesa-dev xvfb \
+            && cmake -S . -B build-check -DZEITLOGIK_BUILD_PLUGIN=OFF -DZEITLOGIK_BUILD_CHECK=ON -DCMAKE_BUILD_TYPE=Release \
+            && cmake --build build-check --target ZeitlogikCheck -j 4 \
+            && BIN=$(find build-check -type f -name ZeitlogikCheck -perm -u+x | head -n 1) \
+            && echo "running $BIN" && xvfb-run -a "$BIN" ) > plugin-check.log 2>&1
+          code=$?
+          tail -n 40 plugin-check.log
+          if [ $code -ne 0 ]; then
+            echo "::error::PLUGIN-CHECK: failed (exit code $code)"
+            grep -E "error|FAIL|plugin checks:" plugin-check.log | head -15 | while IFS= read -r line; do echo "::error::PLUGIN-CHECK: $line"; done
+            exit 1
+          fi
+          grep -hE "plugin checks:|control list:|first load:|stuck-note fuzz|panel texts:|flow lines:|drawing at|title " plugin-check.log | head -n 10 \
+            | while IFS= read -r line; do echo "::notice::PLUGIN-CHECK: $line"; done
+
+      - name: Draw the panel pictures
+        if: always()
+        run: |
+          BIN=$(find build-check -type f -name ZeitlogikCheck -perm -u+x | head -n 1)
+          test -n "$BIN" && xvfb-run -a "$BIN" --snapshot panel-pictures > /dev/null 2>&1 || echo "::warning::PLUGIN-CHECK: could not draw the panel pictures"
+
+      - name: Upload the panel pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Zeitlogik-panel-pictures
+          path: panel-pictures/*.png
+          if-no-files-found: warn
+
+  build-macos:
+    name: Build AU + VST3 (macOS)
+    runs-on: macos-26     # Apple silicon runner
+    permissions:
+      contents: write     # only to put the finished package into a private draft release (last step)
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: |
+          set +e
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release > configure.log 2>&1; code=$?
+          tail -n 20 configure.log
+          if [ $code -ne 0 ]; then
+            echo "::error::CONFIGURE: failed (exit code $code)"
+            grep -iE "error" configure.log | head -10 | while IFS= read -r line; do echo "::error::CONFIGURE: $line"; done
+            exit 1
+          fi
+
+      - name: Build AU and VST3 (and the engine test)
+        run: |
+          set +e
+          cmake --build build --config Release --target Zeitlogik_AU Zeitlogik_VST3 zeitlogik_engine_test -j 4 > build.log 2>&1; code=$?
+          tail -n 30 build.log
+          if [ $code -ne 0 ]; then
+            echo "::error::BUILD: failed (exit code $code)"
+            grep -E "error:|Error " build.log | head -15 | while IFS= read -r line; do echo "::error::BUILD: $line"; done
+            exit 1
+          fi
+          echo "::notice::BUILD: AU and VST3 compiled"
+
+      - name: Engine self-test on the Mac (Apple silicon, and Intel through Rosetta)
+        run: |
+          set +e
+          BIN=$(find build -type f -name zeitlogik_engine_test -perm -u+x | head -n 1)
+          test -n "$BIN" || { echo "::error::MAC-ENGINE-TEST: program not found"; exit 1; }
+          arch -arm64 "$BIN" > engine-arm64.log 2>&1; code=$?
+          tail -n 4 engine-arm64.log
+          [ $code -eq 0 ] || { grep -E "FAIL|engine tests:" engine-arm64.log | head -12 | while IFS= read -r line; do echo "::error::MAC-ENGINE-TEST arm64: $line"; done; exit 1; }
+          echo "::notice::MAC-ENGINE-TEST arm64: $(grep -h 'engine tests:' engine-arm64.log)"
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            arch -x86_64 "$BIN" > engine-x86.log 2>&1; code=$?
+            tail -n 4 engine-x86.log
+            [ $code -eq 0 ] || { grep -E "FAIL|engine tests:" engine-x86.log | head -12 | while IFS= read -r line; do echo "::error::MAC-ENGINE-TEST Intel: $line"; done; exit 1; }
+            echo "::notice::MAC-ENGINE-TEST Intel (Rosetta): $(grep -h 'engine tests:' engine-x86.log)"
+          else
+            echo "::warning::MAC-ENGINE-TEST: this runner cannot run Intel programs"
+          fi
+
+      - name: Locate the built plugins
+        id: find
+        run: |
+          AU=$(find build -type d -name "zeitlogik.component" | head -n 1)
+          VST3=$(find build -type d -name "zeitlogik.vst3" | head -n 1)
+          echo "AU:   $AU"
+          echo "VST3: $VST3"
+          test -n "$AU"   || { echo "::error::AU bundle not found";   exit 1; }
+          test -n "$VST3" || { echo "::error::VST3 bundle not found"; exit 1; }
+          echo "au=$AU"     >> "$GITHUB_OUTPUT"
+          echo "vst3=$VST3" >> "$GITHUB_OUTPUT"
+
+      - name: Check the build is universal (Apple Silicon + Intel) and runs on macOS 11
+        run: |
+          for bundle in "${{ steps.find.outputs.au }}" "${{ steps.find.outputs.vst3 }}"; do
+            bin="$bundle/Contents/MacOS/zeitlogik"
+            archs="$(lipo -archs "$bin")"
+            case "$archs" in *x86_64*arm64*|*arm64*x86_64*) ;; *) echo "::error::UNIVERSAL: only $archs"; exit 1 ;; esac
+            for a in x86_64 arm64; do
+              minos="$(vtool -arch $a -show-build "$bin" | awk '/minos|version/ {print $2; exit}')"
+              echo "$bin $a minimum macOS $minos"
+              case "$minos" in 11|11.0|10.*) ;; *) echo "::error::UNIVERSAL: $a needs macOS $minos"; exit 1 ;; esac
+            done
+            echo "::notice::UNIVERSAL: $(basename "$bundle"): $archs, macOS 11 or newer"
+          done
+
+      - name: Sign (ad-hoc, so Apple Silicon Macs will load it)
+        run: |
+          codesign --force --deep --sign - "${{ steps.find.outputs.au }}"
+          codesign --force --deep --sign - "${{ steps.find.outputs.vst3 }}"
+          codesign --verify --deep --strict --verbose=2 "${{ steps.find.outputs.au }}"
+          codesign --verify --deep --strict --verbose=2 "${{ steps.find.outputs.vst3 }}"
+
+      # A hard gate: if Apple's validator does not succeed, the build is red.
+      - name: Apple's AU validator (auval)
+        run: |
+          set +e
+          mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
+          cp -R "${{ steps.find.outputs.au }}" "$HOME/Library/Audio/Plug-Ins/Components/"
+          killall -9 AudioComponentRegistrar 2>/dev/null
+          sleep 3
+          validate () {   # $1 = label, rest = how to run auval
+            label="$1"; shift
+            "$@" -v aumi Zlgk Pdot > "auval-$label.log" 2>&1; code=$?
+            tail -n 20 "auval-$label.log"
+            if [ $code -eq 0 ] && grep -q "AU VALIDATION SUCCEEDED" "auval-$label.log"; then
+              echo "::notice::AUVAL $label: AU VALIDATION SUCCEEDED (aumi Zlgk Pdot)"
+            else
+              echo "::error::AUVAL $label: did not succeed (auval exit code $code)"
+              grep -iE "fail|error|cannot|not found" "auval-$label.log" | head -8 | while IFS= read -r line; do echo "::error::AUVAL $label: $line"; done
+              exit 1
+            fi
+          }
+          validate AppleSilicon auval
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            validate Intel arch -x86_64 auval
+          else
+            echo "::warning::AUVAL: this runner cannot run Intel programs; only the Apple silicon side was validated"
+          fi
+
+      # pluginval (Tracktion's open-source plugin validator) checks the AU and the VST3 the way hosts use them: loading,
+      # parameters, saving and restoring state, different buffer sizes and sample rates. Also a hard gate.
+      - name: pluginval (AU and VST3)
+        timeout-minutes: 20
+        run: |
+          set +e
+          curl -sSL --retry 4 --retry-delay 10 -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          unzip -q -o pluginval.zip -d pluginval-bin
+          PV="$(find pluginval-bin -type f -name pluginval -perm -u+x | head -n 1)"
+          echo "pluginval binary: $PV"
+          test -n "$PV" || { echo "::error::PLUGINVAL: could not download pluginval"; exit 1; }
+          "$PV" --version 2>&1 | head -n 1 | while IFS= read -r line; do echo "::notice::PLUGINVAL version: $line"; done
+          failed=0
+          for kind in AU VST3; do
+            if [ "$kind" = "AU" ]; then TARGET="$HOME/Library/Audio/Plug-Ins/Components/zeitlogik.component"; else TARGET="${{ steps.find.outputs.vst3 }}"; fi
+            "$PV" --strictness-level 5 "$TARGET" > "pluginval-$kind.log" 2>&1; code=$?
+            tail -n 25 "pluginval-$kind.log"
+            if [ $code -eq 0 ]; then
+              echo "::notice::PLUGINVAL $kind: passed at strictness level 5"
+            else
+              failed=1
+              echo "::error::PLUGINVAL $kind: failed (exit code $code)"
+              grep -iE "fail|error|crash|assert" "pluginval-$kind.log" | head -12 | while IFS= read -r line; do echo "::error::PLUGINVAL $kind: $line"; done
+            fi
+          done
+          exit $failed
+
+      - name: Package
+        run: |
+          mkdir -p Zeitlogik-macOS
+          cp -R "${{ steps.find.outputs.au }}"   Zeitlogik-macOS/
+          cp -R "${{ steps.find.outputs.vst3 }}" Zeitlogik-macOS/
+          cp auval-*.log pluginval-AU.log pluginval-VST3.log Zeitlogik-macOS/
+          cat > Zeitlogik-macOS/INSTALL.txt <<'TXT'
+          zeitlogik: clock and logic MIDI effect for Logic Pro
+
+          EASY INSTALL (Logic, Audio Unit)
+          1. Unzip this download.
+          2. Open the unzipped folder and double-click Install-Unofficial-Plugin.command.
+             If macOS refuses to open it: right-click it and choose Open. On macOS Sequoia or Tahoe, if there is
+             still no Open button, go to System Settings > Privacy & Security and choose "Open Anyway".
+          3. Type your Mac password when asked (nothing shows while you type), then press Return.
+          4. Open Logic.
+
+          USE IT
+          1. Make a Software Instrument track with a drum instrument (for example Drum Kit Designer).
+          2. In its channel strip, click an empty MIDI FX slot (above the instrument) and choose
+             Audio Units > particledots > zeitlogik.
+          3. Press Play. You should hear kick, hi-hat and snare.
+
+          If zeitlogik is not in the list: Logic > Settings > Plug-in Manager, select zeitlogik, Reset & Rescan Selection.
+
+          zeitlogik.vst3 is also in this folder for other hosts; Logic does not use it. To use it, copy it to
+          ~/Library/Audio/Plug-Ins/VST3/ and run in Terminal:  xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/zeitlogik.vst3
+
+          The .log files are the reports of the automatic validators; nothing to do with them.
+          TXT
+          # Easy installer for Logic (double-click; same file in every plugin)
+          cp tools/install/Install-Unofficial-Plugin.command Zeitlogik-macOS/
+          chmod +x Zeitlogik-macOS/Install-Unofficial-Plugin.command
+          [ -x Zeitlogik-macOS/Install-Unofficial-Plugin.command ] || { echo "::error::PACKAGE missing Install-Unofficial-Plugin.command"; exit 1; }
+          ditto -c -k --keepParent Zeitlogik-macOS Zeitlogik-macOS.zip
+          ls -l Zeitlogik-macOS Zeitlogik-macOS.zip
+          # Package contents are also written as annotations (readable through the API).
+          echo "::notice::PACKAGE archs: $(lipo -archs Zeitlogik-macOS/zeitlogik.component/Contents/MacOS/zeitlogik)"
+          unzip -Z Zeitlogik-macOS.zip | grep -E "Install-Unofficial|INSTALL.txt|auval.*log|Contents/MacOS/zeitlogik$" | while IFS= read -r line; do echo "::notice::ZIP: $line"; done
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: Zeitlogik-macOS
+          path: Zeitlogik-macOS.zip
+          if-no-files-found: error
+
+      # A second way to get the package, besides the Actions page: a private DRAFT release (only people with
+      # access to the repo can see it) holding the same zip. Older drafts of this kind are removed first.
+      # A failure here never fails the build.
+      - name: Private draft release with the package
+        if: github.event_name != 'pull_request'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for id in $(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq '.[] | select(.draft and (.name | startswith("zeitlogik test build"))) | .id'); do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
+          done
+          gh release create "test-build-${GITHUB_RUN_NUMBER}" Zeitlogik-macOS.zip --draft --target "$GITHUB_SHA" \
+            --title "zeitlogik test build ${GITHUB_RUN_NUMBER} (${GITHUB_SHA::7})" \
+            --notes "Same package as the Zeitlogik-macOS artifact of this run. Draft: not public."
+          echo "::notice::DRAFT-RELEASE: created test-build-${GITHUB_RUN_NUMBER}"
