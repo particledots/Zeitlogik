@@ -242,7 +242,7 @@ void ZlSegments::paint (juce::Graphics& g)
     {
         const bool on = selected == i;
         const float cx = r.getX() + cw * ((float) i + 0.5f) + (on ? 5.0f : 0.0f), cy = r.getCentreY();
-        const auto colour = (on ? text() : muted()).withMultipliedAlpha (i == unavailable ? dimAlpha : 1.0f);
+        const auto colour = on ? text() : muted();
         ZlText::put (g, *this, labels[i], f, cx, cy + 3.8f, colour, juce::Justification::centred, cw - 16.0f);
         if (on)
             drawLamp (g, cx - widthOf (labels[i], f) * 0.5f - 7.0f, cy, true, 2.2f);
@@ -255,8 +255,7 @@ void ZlSegments::mouseDown (const juce::MouseEvent& e)
     const int n = labels.size();
     const int i = kind == Kind::List ? juce::jlimit (0, n - 1, (int) ((float) e.y / (float) getHeight() * (float) n))
                                      : juce::jlimit (0, n - 1, (int) ((float) e.x / (float) getWidth() * (float) n));
-    if (i != unavailable)
-        attachment.setValueAsCompleteGesture ((float) i);
+    attachment.setValueAsCompleteGesture ((float) i);
 }
 
 ZlButton::ZlButton (juce::RangedAudioParameter& p, juce::String t, float r)

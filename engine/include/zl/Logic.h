@@ -14,7 +14,7 @@ namespace zl
         kSrcNormal,                                   // the module's own wiring (AND B, OR A, XOR B and NOT only)
         kSrcEmpty,                                    // nothing patched: low
         kSrcClock1, kSrcClock2, kSrcClock3, kSrcClock4, kSrcClock5, kSrcClock6, kSrcClock7,
-        kSrcNoteA, kSrcNoteB, kSrcNoteC, kSrcNoteD, kSrcAnyNote,     // incoming MIDI notes (milestone 2)
+        kSrcNoteA, kSrcNoteB, kSrcNoteC, kSrcNoteD, kSrcAnyNote,     // incoming MIDI notes
         kSrcAnd, kSrcNand, kSrcOr, kSrcNor, kSrcXor, kSrcXnor, kSrcNot,
         kNumSources
     };

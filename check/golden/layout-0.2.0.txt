@@ -1,0 +1,125 @@
+0 tempoSource v1 | Tempo Source | range 0.0000..2.0000 step 1.0000 | default 0.0000 | choices Logic;Internal;Notes
+1 tempo v1 | Tempo | range 30.0000..300.0000 step 0.1000 | default 120.0000
+2 run v1 | Run | range 0.0000..1.0000 step 1.0000 | default 0.0000 | choices With Logic;Free
+3 tap v1 | Tap | range 0.0000..1.0000 step 1.0000 | default 0.0000 | switch
+4 reset v1 | Reset | range 0.0000..1.0000 step 1.0000 | default 0.0000 | switch
+5 resetEvery v1 | Reset Every | range 0.0000..4.0000 step 1.0000 | default 0.0000 | choices Off;1 bar;2 bars;4 bars;8 bars
+6 spread v1 | Spread | range -4.0000..4.0000 step 1.0000 | default 0.0000
+7 probability v1 | Probability | range -100.0000..100.0000 step 1.0000 | default 0.0000
+8 pulseWidth v1 | Pulse Width | range 1.0000..99.0000 step 1.0000 | default 50.0000
+9 mode v1 | Mode | range 0.0000..2.0000 step 1.0000 | default 1.0000 | choices Lock Program;Regular;Live
+10 pattern v1 | Pattern | range 1.0000..999.0000 step 1.0000 | default 1.0000
+11 c1On v1 | Clock 1 On | range 0.0000..1.0000 step 1.0000 | default 0.0000 | switch
+12 c1Note v1 | Clock 1 Note | range 0.0000..127.0000 step 1.0000 | default 44.0000
+13 c1Channel v1 | Clock 1 Channel | range 1.0000..16.0000 step 1.0000 | default 1.0000
+14 c1Velocity v1 | Clock 1 Velocity | range 1.0000..127.0000 step 1.0000 | default 70.0000
+15 c1Length v1 | Clock 1 Length | range 0.0000..6.0000 step 1.0000 | default 0.0000 | choices Gate;10 ms;1/64;1/32;1/16;1/8;1/4
+16 c1Lock v1 | Clock 1 Lock | range 0.0000..1.0000 step 1.0000 | default 0.0000 | switch
+17 c1LockSpread v1 | Clock 1 Lock Spread | range -4.0000..4.0000 step 1.0000 | default 0.0000
+18 c1LockProb v1 | Clock 1 Lock Probability | range -100.0000..100.0000 step 1.0000 | default 0.0000
+19 c1LockPattern v1 | Clock 1 Lock Pattern | range 1.0000..999.0000 step 1.0000 | default 1.0000
+20 c2On v1 | Clock 2 On | range 0.0000..1.0000 step 1.0000 | default 0.0000 | switch
+21 c2Note v1 | Clock 2 Note | range 0.0000..127.0000 step 1.0000 | default 37.0000
+22 c2Channel v1 | Clock 2 Channel | range 1.0000..16.0000 step 1.0000 | default 1.0000
+23 c2Velocity v1 | Clock 2 Velocity | range 1.0000..127.0000 step 1.0000 | default 80.0000
+24 c2Length v1 | Clock 2 Length | range 0.0000..6.0000 step 1.0000 | default 0.0000 | choices Gate;10 ms;1/64;1/32;1/16;1/8;1/4
+25 c2Lock v1 | Clock 2 Lock | range 0.0000..1.0000 step 1.0000 | default 0.0000 | switch
+26 c2LockSpread v1 | Clock 2 Lock Spread | range -4.0000..4.0000 step 1.0000 | default 0.0000
+27 c2LockProb v1 | Clock 2 Lock Probability | range -100.0000..100.0000 step 1.0000 | default 0.0000
+28 c2LockPattern v1 | Clock 2 Lock Pattern | range 1.0000..999.0000 step 1.0000 | default 1.0000
+29 c3On v1 | Clock 3 On | range 0.0000..1.0000 step 1.0000 | default 1.0000 | switch
+30 c3Note v1 | Clock 3 Note | range 0.0000..127.0000 step 1.0000 | default 42.0000
+31 c3Channel v1 | Clock 3 Channel | range 1.0000..16.0000 step 1.0000 | default 1.0000
+32 c3Velocity v1 | Clock 3 Velocity | range 1.0000..127.0000 step 1.0000 | default 80.0000
+33 c3Length v1 | Clock 3 Length | range 0.0000..6.0000 step 1.0000 | default 0.0000 | choices Gate;10 ms;1/64;1/32;1/16;1/8;1/4
+34 c3Lock v1 | Clock 3 Lock | range 0.0000..1.0000 step 1.0000 | default 0.0000 | switch
+35 c3LockSpread v1 | Clock 3 Lock Spread | range -4.0000..4.0000 step 1.0000 | default 0.0000
+36 c3LockProb v1 | Clock 3 Lock Probability | range -100.0000..100.0000 step 1.0000 | default 0.0000
+37 c3LockPattern v1 | Clock 3 Lock Pattern | range 1.0000..999.0000 step 1.0000 | default 1.0000
+38 c4On v1 | Clock 4 On | range 0.0000..1.0000 step 1.0000 | default 1.0000 | switch
+39 c4Note v1 | Clock 4 Note | range 0.0000..127.0000 step 1.0000 | default 36.0000
+40 c4Channel v1 | Clock 4 Channel | range 1.0000..16.0000 step 1.0000 | default 1.0000
+41 c4Velocity v1 | Clock 4 Velocity | range 1.0000..127.0000 step 1.0000 | default 110.0000
+42 c4Length v1 | Clock 4 Length | range 0.0000..6.0000 step 1.0000 | default 0.0000 | choices Gate;10 ms;1/64;1/32;1/16;1/8;1/4
+43 c4Lock v1 | Clock 4 Lock | range 0.0000..1.0000 step 1.0000 | default 0.0000 | switch
+44 c4LockSpread v1 | Clock 4 Lock Spread | range -4.0000..4.0000 step 1.0000 | default 0.0000
+45 c4LockProb v1 | Clock 4 Lock Probability | range -100.0000..100.0000 step 1.0000 | default 0.0000
+46 c4LockPattern v1 | Clock 4 Lock Pattern | range 1.0000..999.0000 step 1.0000 | default 1.0000
+47 c5On v1 | Clock 5 On | range 0.0000..1.0000 step 1.0000 | default 0.0000 | switch
+48 c5Note v1 | Clock 5 Note | range 0.0000..127.0000 step 1.0000 | default 39.0000
+49 c5Channel v1 | Clock 5 Channel | range 1.0000..16.0000 step 1.0000 | default 1.0000
+50 c5Velocity v1 | Clock 5 Velocity | range 1.0000..127.0000 step 1.0000 | default 90.0000
+51 c5Length v1 | Clock 5 Length | range 0.0000..6.0000 step 1.0000 | default 0.0000 | choices Gate;10 ms;1/64;1/32;1/16;1/8;1/4
+52 c5Lock v1 | Clock 5 Lock | range 0.0000..1.0000 step 1.0000 | default 0.0000 | switch
+53 c5LockSpread v1 | Clock 5 Lock Spread | range -4.0000..4.0000 step 1.0000 | default 0.0000
+54 c5LockProb v1 | Clock 5 Lock Probability | range -100.0000..100.0000 step 1.0000 | default 0.0000
+55 c5LockPattern v1 | Clock 5 Lock Pattern | range 1.0000..999.0000 step 1.0000 | default 1.0000
+56 c6On v1 | Clock 6 On | range 0.0000..1.0000 step 1.0000 | default 0.0000 | switch
+57 c6Note v1 | Clock 6 Note | range 0.0000..127.0000 step 1.0000 | default 46.0000
+58 c6Channel v1 | Clock 6 Channel | range 1.0000..16.0000 step 1.0000 | default 1.0000
+59 c6Velocity v1 | Clock 6 Velocity | range 1.0000..127.0000 step 1.0000 | default 80.0000
+60 c6Length v1 | Clock 6 Length | range 0.0000..6.0000 step 1.0000 | default 0.0000 | choices Gate;10 ms;1/64;1/32;1/16;1/8;1/4
+61 c6Lock v1 | Clock 6 Lock | range 0.0000..1.0000 step 1.0000 | default 0.0000 | switch
+62 c6LockSpread v1 | Clock 6 Lock Spread | range -4.0000..4.0000 step 1.0000 | default 0.0000
+63 c6LockProb v1 | Clock 6 Lock Probability | range -100.0000..100.0000 step 1.0000 | default 0.0000
+64 c6LockPattern v1 | Clock 6 Lock Pattern | range 1.0000..999.0000 step 1.0000 | default 1.0000
+65 c7On v1 | Clock 7 On | range 0.0000..1.0000 step 1.0000 | default 0.0000 | switch
+66 c7Note v1 | Clock 7 Note | range 0.0000..127.0000 step 1.0000 | default 49.0000
+67 c7Channel v1 | Clock 7 Channel | range 1.0000..16.0000 step 1.0000 | default 1.0000
+68 c7Velocity v1 | Clock 7 Velocity | range 1.0000..127.0000 step 1.0000 | default 90.0000
+69 c7Length v1 | Clock 7 Length | range 0.0000..6.0000 step 1.0000 | default 0.0000 | choices Gate;10 ms;1/64;1/32;1/16;1/8;1/4
+70 c7Lock v1 | Clock 7 Lock | range 0.0000..1.0000 step 1.0000 | default 0.0000 | switch
+71 c7LockSpread v1 | Clock 7 Lock Spread | range -4.0000..4.0000 step 1.0000 | default 0.0000
+72 c7LockProb v1 | Clock 7 Lock Probability | range -100.0000..100.0000 step 1.0000 | default 0.0000
+73 c7LockPattern v1 | Clock 7 Lock Pattern | range 1.0000..999.0000 step 1.0000 | default 1.0000
+74 inAndA v1 | AND In A | range 0.0000..19.0000 step 1.0000 | default 5.0000 | choices Empty;Clock 1;Clock 2;Clock 3;Clock 4;Clock 5;Clock 6;Clock 7;Note A;Note B;Note C;Note D;Any Note;AND;NAND;OR;NOR;XOR;XNOR;NOT
+75 inAndB v1 | AND In B | range 0.0000..20.0000 step 1.0000 | default 0.0000 | choices Normal;Empty;Clock 1;Clock 2;Clock 3;Clock 4;Clock 5;Clock 6;Clock 7;Note A;Note B;Note C;Note D;Any Note;AND;NAND;OR;NOR;XOR;XNOR;NOT
+76 inOrA v1 | OR In A | range 0.0000..20.0000 step 1.0000 | default 0.0000 | choices Normal;Empty;Clock 1;Clock 2;Clock 3;Clock 4;Clock 5;Clock 6;Clock 7;Note A;Note B;Note C;Note D;Any Note;AND;NAND;OR;NOR;XOR;XNOR;NOT
+77 inOrB v1 | OR In B | range 0.0000..19.0000 step 1.0000 | default 0.0000 | choices Empty;Clock 1;Clock 2;Clock 3;Clock 4;Clock 5;Clock 6;Clock 7;Note A;Note B;Note C;Note D;Any Note;AND;NAND;OR;NOR;XOR;XNOR;NOT
+78 inXorA v1 | XOR In A | range 0.0000..19.0000 step 1.0000 | default 0.0000 | choices Empty;Clock 1;Clock 2;Clock 3;Clock 4;Clock 5;Clock 6;Clock 7;Note A;Note B;Note C;Note D;Any Note;AND;NAND;OR;NOR;XOR;XNOR;NOT
+79 inXorB v1 | XOR In B | range 0.0000..20.0000 step 1.0000 | default 0.0000 | choices Normal;Empty;Clock 1;Clock 2;Clock 3;Clock 4;Clock 5;Clock 6;Clock 7;Note A;Note B;Note C;Note D;Any Note;AND;NAND;OR;NOR;XOR;XNOR;NOT
+80 inNot v1 | NOT In | range 0.0000..20.0000 step 1.0000 | default 0.0000 | choices Normal;Empty;Clock 1;Clock 2;Clock 3;Clock 4;Clock 5;Clock 6;Clock 7;Note A;Note B;Note C;Note D;Any Note;AND;NAND;OR;NOR;XOR;XNOR;NOT
+81 andOn v1 | AND On | range 0.0000..1.0000 step 1.0000 | default 0.0000 | switch
+82 andNote v1 | AND Note | range 0.0000..127.0000 step 1.0000 | default 41.0000
+83 andChannel v1 | AND Channel | range 1.0000..16.0000 step 1.0000 | default 1.0000
+84 andVelocity v1 | AND Velocity | range 1.0000..127.0000 step 1.0000 | default 90.0000
+85 andLength v1 | AND Length | range 0.0000..6.0000 step 1.0000 | default 0.0000 | choices Gate;10 ms;1/64;1/32;1/16;1/8;1/4
+86 nandOn v1 | NAND On | range 0.0000..1.0000 step 1.0000 | default 0.0000 | switch
+87 nandNote v1 | NAND Note | range 0.0000..127.0000 step 1.0000 | default 43.0000
+88 nandChannel v1 | NAND Channel | range 1.0000..16.0000 step 1.0000 | default 1.0000
+89 nandVelocity v1 | NAND Velocity | range 1.0000..127.0000 step 1.0000 | default 90.0000
+90 nandLength v1 | NAND Length | range 0.0000..6.0000 step 1.0000 | default 0.0000 | choices Gate;10 ms;1/64;1/32;1/16;1/8;1/4
+91 orOn v1 | OR On | range 0.0000..1.0000 step 1.0000 | default 0.0000 | switch
+92 orNote v1 | OR Note | range 0.0000..127.0000 step 1.0000 | default 45.0000
+93 orChannel v1 | OR Channel | range 1.0000..16.0000 step 1.0000 | default 1.0000
+94 orVelocity v1 | OR Velocity | range 1.0000..127.0000 step 1.0000 | default 90.0000
+95 orLength v1 | OR Length | range 0.0000..6.0000 step 1.0000 | default 0.0000 | choices Gate;10 ms;1/64;1/32;1/16;1/8;1/4
+96 norOn v1 | NOR On | range 0.0000..1.0000 step 1.0000 | default 0.0000 | switch
+97 norNote v1 | NOR Note | range 0.0000..127.0000 step 1.0000 | default 47.0000
+98 norChannel v1 | NOR Channel | range 1.0000..16.0000 step 1.0000 | default 1.0000
+99 norVelocity v1 | NOR Velocity | range 1.0000..127.0000 step 1.0000 | default 90.0000
+100 norLength v1 | NOR Length | range 0.0000..6.0000 step 1.0000 | default 0.0000 | choices Gate;10 ms;1/64;1/32;1/16;1/8;1/4
+101 xorOn v1 | XOR On | range 0.0000..1.0000 step 1.0000 | default 0.0000 | switch
+102 xorNote v1 | XOR Note | range 0.0000..127.0000 step 1.0000 | default 48.0000
+103 xorChannel v1 | XOR Channel | range 1.0000..16.0000 step 1.0000 | default 1.0000
+104 xorVelocity v1 | XOR Velocity | range 1.0000..127.0000 step 1.0000 | default 90.0000
+105 xorLength v1 | XOR Length | range 0.0000..6.0000 step 1.0000 | default 0.0000 | choices Gate;10 ms;1/64;1/32;1/16;1/8;1/4
+106 xnorOn v1 | XNOR On | range 0.0000..1.0000 step 1.0000 | default 0.0000 | switch
+107 xnorNote v1 | XNOR Note | range 0.0000..127.0000 step 1.0000 | default 50.0000
+108 xnorChannel v1 | XNOR Channel | range 1.0000..16.0000 step 1.0000 | default 1.0000
+109 xnorVelocity v1 | XNOR Velocity | range 1.0000..127.0000 step 1.0000 | default 90.0000
+110 xnorLength v1 | XNOR Length | range 0.0000..6.0000 step 1.0000 | default 0.0000 | choices Gate;10 ms;1/64;1/32;1/16;1/8;1/4
+111 notOn v1 | NOT On | range 0.0000..1.0000 step 1.0000 | default 1.0000 | switch
+112 notNote v1 | NOT Note | range 0.0000..127.0000 step 1.0000 | default 38.0000
+113 notChannel v1 | NOT Channel | range 1.0000..16.0000 step 1.0000 | default 1.0000
+114 notVelocity v1 | NOT Velocity | range 1.0000..127.0000 step 1.0000 | default 100.0000
+115 notLength v1 | NOT Length | range 0.0000..6.0000 step 1.0000 | default 0.0000 | choices Gate;10 ms;1/64;1/32;1/16;1/8;1/4
+116 listenChannel v1 | Listen Channel | range 0.0000..16.0000 step 1.0000 | default 0.0000 | choices All;1;2;3;4;5;6;7;8;9;10;11;12;13;14;15;16
+117 noteA v1 | Note A | range 0.0000..127.0000 step 1.0000 | default 36.0000
+118 noteB v1 | Note B | range 0.0000..127.0000 step 1.0000 | default 38.0000
+119 noteC v1 | Note C | range 0.0000..127.0000 step 1.0000 | default 40.0000
+120 noteD v1 | Note D | range 0.0000..127.0000 step 1.0000 | default 41.0000
+121 clockNote v1 | Clock Note | range 0.0000..127.0000 step 1.0000 | default 48.0000
+122 resetNote v1 | Reset Note | range 0.0000..128.0000 step 1.0000 | default 0.0000 | choices Off;C-2;C#-2;D-2;D#-2;E-2;F-2;F#-2;G-2;G#-2;A-2;A#-2;B-2;C-1;C#-1;D-1;D#-1;E-1;F-1;F#-1;G-1;G#-1;A-1;A#-1;B-1;C0;C#0;D0;D#0;E0;F0;F#0;G0;G#0;A0;A#0;B0;C1;C#1;D1;D#1;E1;F1;F#1;G1;G#1;A1;A#1;B1;C2;C#2;D2;D#2;E2;F2;F#2;G2;G#2;A2;A#2;B2;C3;C#3;D3;D#3;E3;F3;F#3;G3;G#3;A3;A#3;B3;C4;C#4;D4;D#4;E4;F4;F#4;G4;G#4;A4;A#4;B4;C5;C#5;D5;D#5;E5;F5;F#5;G5;G#5;A5;A#5;B5;C6;C#6;D6;D#6;E6;F6;F#6;G6;G#6;A6;A#6;B6;C7;C#7;D7;D#7;E7;F7;F#7;G7;G#7;A7;A#7;B7;C8;C#8;D8;D#8;E8;F8;F#8;G8
+123 follow v1 | Follow | range 0.0000..1.0000 step 1.0000 | default 0.0000 | choices Smart;Run/Stop
+124 passOn v1 | Pass On | range 0.0000..2.0000 step 1.0000 | default 1.0000 | choices All;Unused;None

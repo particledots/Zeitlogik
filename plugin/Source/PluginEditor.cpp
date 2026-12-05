@@ -80,8 +80,7 @@ namespace
             segment (g, q.x, q.y, t.x, t.y);
         }
     }
-    void frame (juce::Graphics& g, const juce::Component& c, float x, float y, float w, float h, const juce::String& title,
-                const juce::String& tag = {})
+    void frame (juce::Graphics& g, const juce::Component& c, float x, float y, float w, float h, const juce::String& title)
     {
         g.setColour (gold());
         g.drawRoundedRectangle (x, y, w, h, 10.0f, 0.9f);
@@ -89,14 +88,6 @@ namespace
         g.setColour (panel());
         g.fillRect (x + 12.0f, y - 5.0f, widthOf (title, f) + 12.0f, 10.0f);
         ZlText::put (g, c, title, f, x + 18.0f, y + 4.0f, goldText(), juce::Justification::centredLeft);
-        if (tag.isNotEmpty())
-        {
-            const auto t = font (9.5f, false, 1.5f);
-            const float tw = widthOf (tag, t);
-            g.setColour (panel());
-            g.fillRect (x + w - 24.0f - tw, y - 5.0f, tw + 12.0f, 10.0f);
-            ZlText::put (g, c, tag, t, x + w - 18.0f, y + 3.5f, muted(), juce::Justification::centredRight);
-        }
     }
 }
 
@@ -260,18 +251,23 @@ ZlMenu& ZeitlogikPanel::menu (const juce::String& id, juce::Rectangle<int> r)
         int itemId = 1;
         for (int i = 0; i < c->choices.size(); ++i)
         {
-            juce::String name = c->choices[i];
-            bool enabled = true;
+            const juce::String name = c->choices[i];
             if (inputs)
             {
                 int input = 0;
                 for (int k = 0; k < zl::kNumInputs; ++k) if (id == ZlParams::inputIds[k]) input = k;
                 const int s = ZlParams::sourceFromIndex (input, i);
                 if (s == zl::kSrcClock1 || s == zl::kSrcNoteA || s == zl::kSrcAnd) m.addSeparator();
-                if (s >= zl::kSrcNoteA && s <= zl::kSrcAnyNote) { enabled = false; name += "  (milestone 2)"; }
+            }
+            if (id == ZlParams::resetNote && i > 0)         // Off, then the notes, one sub-menu for each octave
+            {
+                juce::PopupMenu octave;
+                for (; i < c->choices.size() && (int) octave.getNumItems() < 12; ++i) { octave.addItem (itemId, c->choices[i]); ++itemId; }
+                --i;
+                m.getRootMenu()->addSubMenu ("Octave " + juce::String ((itemId - 3) / 12 - 2), octave);
+                continue;
             }
             m.addItem (name, itemId);
-            if (! enabled) m.setItemEnabled (itemId, false);
             ++itemId;
         }
     }
@@ -345,14 +341,14 @@ ZeitlogikPanel::ZeitlogikPanel (ZeitlogikAudioProcessor& p)
     addAndMakeVisible (zoomMenu);
 
     // ---- clock
-    segments (tempoSource, { "LOGIC", "INTERNAL", "NOTES" }, { 120, 64, 264, 20 }, ZlSegments::Kind::Pill, {}).setUnavailable (2);
+    segments (tempoSource, { "LOGIC", "INTERNAL", "NOTES" }, { 120, 64, 264, 20 }, ZlSegments::Kind::Pill, {});
     internalParts.push_back (&knob (tempo, 150, 135, kTempoKnobScale));
     internalParts.push_back (&caption ("tempoName", "TEMPO", font (11.0f, false, 1.2f), text(), juce::Justification::centred, 150, 176, 52));
     tapButton = &add (std::make_unique<ZlButton> (*apvts.getParameter (tap), "TAP", 13.0f), { 192, 121, 40, 45 }, tap);
     internalParts.push_back (tapButton);
     add (std::make_unique<ZlButton> (*apvts.getParameter (reset), "RESET", 13.0f), { 242, 121, 52, 45 }, reset);
-    internalParts.push_back (&caption ("runName", "RUN", font (10.0f, false, 1.5f), goldText(), juce::Justification::centredLeft, 305, 114, 40));
-    internalParts.push_back (&segments (run, { "WITH LOGIC", "FREE" }, { 302, 120, 90, 32 }, ZlSegments::Kind::List, { 9.5f, 0.6f, 2.6f, 18.0f }));
+    runParts.push_back (&caption ("runName", "RUN", font (10.0f, false, 1.5f), goldText(), juce::Justification::centredLeft, 305, 114, 40));
+    runParts.push_back (&segments (run, { "WITH LOGIC", "FREE" }, { 302, 120, 90, 32 }, ZlSegments::Kind::List, { 9.5f, 0.6f, 2.6f, 18.0f }));
     menu (resetEvery, { 280, 175, 104, 18 });
 
     // ---- spread and probability
@@ -399,21 +395,18 @@ ZeitlogikPanel::ZeitlogikPanel (ZeitlogikAudioProcessor& p)
         parts.push_back (&menu (outputId (o, kLength), { L + 370, y - 9, 98, 18 }));
     }
 
-    // ---- MIDI in and presets: milestone 2 (the real controls, dimmed and switched off)
+    // ---- MIDI in and presets
     {
         const juce::String ids[9] = { listenChannel, noteInIds[0], noteInIds[1], noteInIds[2], noteInIds[3], clockNote, resetNote, follow, passOn };
         for (int i = 0; i < 9; ++i)
-        {
-            auto& m = menu (ids[i], { juce::roundToInt (23.0f + 78.4f * (float) i), 777, 72, 18 });
-            m.setEnabled (false);
-            ZlFade::set (m, dimAlpha);
-        }
+            midiMenu[i] = &menu (ids[i], { juce::roundToInt (23.0f + 78.4f * (float) i), 777, 72, 18 });
         auto presets = std::make_unique<ZlMenu>();
-        presets->addItem ("Backbeat (start here)", 1);
-        presets->setSelectedId (1, juce::dontSendNotification);
-        auto& pr = add (std::move (presets), { 760, 767, 212, 22 }, "presets");
-        pr.setEnabled (false);
-        ZlFade::set (pr, dimAlpha);
+        for (int i = 0; i < zl::kNumPresets; ++i) presets->addItem (zl::presetName (i), i + 1);
+        presetMenu = &add (std::move (presets), { 760, 767, 212, 22 }, "presets");
+        presetMenu->onChange = [this]
+        {
+            if (presetMenu->getSelectedId() > 0) { proc.loadPreset (presetMenu->getSelectedId() - 1); tick(); }
+        };
     }
 
     setSize (W, H);
@@ -456,8 +449,11 @@ View ZeitlogikPanel::look()
     const bool running = d.running.load(), host = d.hostPlaying.load();
     v.bpm = juce::String (internal && ! running ? s.tempo : d.bpm.load(), 1);
     v.playing = running;
-    v.state = running ? "PLAYING" : "STOPPED";
-    if (running && ! host)
+    const bool waiting = ! running && d.waiting.load() && s.tempoSource == zl::kFromNotes;
+    v.state = running ? "PLAYING" : waiting ? "WAITING" : "STOPPED";
+    if (waiting)
+        v.position = "FOR THE CLOCK NOTE";
+    else if (running && ! host)
         v.position = "FREE-RUNNING";
     else
     {
@@ -518,8 +514,41 @@ void ZeitlogikPanel::dimStates()
     auto able = [] (juce::Component* c, bool e) { if (c != nullptr && c->isEnabled() != e) c->setEnabled (e); };
 
     const bool internal = s.tempoSource == zl::kFromInternal;
+    const bool fromNotes = s.tempoSource == zl::kFromNotes;
     for (auto* c : internalParts) fade (c, internal ? 1.0f : dimAlpha);
+    for (auto* c : runParts) fade (c, internal || fromNotes ? 1.0f : dimAlpha);
     able (tapButton, internal);
+
+    // MIDI in: faded while it has nothing to do, but always there to be set
+    {
+        const zl::Wiring w = zl::resolve (s.input);
+        bool noteUse[4] {};
+        bool anyNote = false;
+        for (int i = 0; i < zl::kNumInputs; ++i)
+        {
+            const int src = w.source[i];
+            if (src >= zl::kSrcNoteA && src <= zl::kSrcNoteD) noteUse[src - zl::kSrcNoteA] = true;
+            anyNote = anyNote || (src >= zl::kSrcNoteA && src <= zl::kSrcAnyNote);
+        }
+        const bool listens = anyNote || fromNotes || s.resetNote >= 0;
+        const bool used[9] = { listens, noteUse[0], noteUse[1], noteUse[2], noteUse[3], fromNotes, true, fromNotes, true };
+        for (int i = 0; i < 9; ++i) fade (midiMenu[i], used[i] ? 1.0f : dimAlpha);
+    }
+
+    // the preset box names the preset the settings still match
+    if (! presetMenu->isPopupActive())
+    {
+        int match = -1;
+        for (int i = 0; i < zl::kNumPresets && match < 0; ++i)
+            if (zl::matchesPreset (i, s)) match = i;
+        const juce::String shown = match < 0 ? juce::String ("Choose a preset") : juce::String();
+        if (presetMenu->getSelectedId() != match + 1 || presetMenu->getProperties()["shown"].toString() != shown)
+        {
+            presetMenu->getProperties().set ("shown", shown);
+            presetMenu->setSelectedId (match + 1, juce::dontSendNotification);
+            presetMenu->repaint();
+        }
+    }
 
     const bool patternCounts = s.probability != 0 && std::abs (s.probability) != 100;
     fade (stepper, patternCounts ? 1.0f : dimAlpha);
@@ -622,12 +651,11 @@ void ZeitlogikPanel::paintBackdrop (juce::Graphics& g)
     frame (g, me, 470, 218, 518, 296, "LOGIC");
     frame (g, me, 12, 528, 484, 202, utf ("NOTES \xc2\xb7 CLOCK OUTPUTS"));
     frame (g, me, 504, 528, 484, 202, utf ("NOTES \xc2\xb7 GATE OUTPUTS"));
-    frame (g, me, 12, 744, 720, 64, "MIDI IN", "MILESTONE 2");
-    frame (g, me, 744, 744, 244, 64, "PRESETS", "MILESTONE 2");
+    frame (g, me, 12, 744, 720, 64, "MIDI IN");
+    frame (g, me, 744, 744, 244, 64, "PRESETS");
 
     // ---- clock
     say ("TEMPO FROM", 28, 78, goldText(), 11.0f, left, 1.5f);
-    say ("MILESTONE 2", 340, 95, muted(), 8.5f, mid, 1.0f);
     say ("BPM", 30, 144, muted(), 10.0f, left, 1.5f);
     say ("RESET EVERY", 190, 188, goldText(), 10.0f, left, 1.2f);
     rangeArc (g, 150, 135, kTempoKnobScale, 0);
@@ -729,10 +757,10 @@ void ZeitlogikPanel::paintBackdrop (juce::Graphics& g)
         say ("LENGTH", T + 419, 547, goldText(), 9.0f, mid, 0.8f);
     }
 
-    // ---- MIDI in (milestone 2)
+    // ---- MIDI in
     const char* in[9] = { "LISTEN ON", "NOTE A", "NOTE B", "NOTE C", "NOTE D", "CLOCK NOTE", "RESET NOTE", "FOLLOW", "PASS ON" };
     for (int i = 0; i < 9; ++i)
-        say (in[i], 59.0f + 78.4f * (float) i, 766, goldText().withAlpha (dimAlpha), 9.0f, mid, 0.6f, false, 76.0f);
+        say (in[i], 59.0f + 78.4f * (float) i, 766, goldText(), 9.0f, mid, 0.6f, false, 76.0f);
 }
 
 void ZeitlogikPanel::paintWires (juce::Graphics& g)

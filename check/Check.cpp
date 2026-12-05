@@ -106,6 +106,10 @@ struct Host
     int sounding[17][128] {};
     long long errors = 0, ons = 0, offs = 0;
     bool keep = true;
+    // what came in, as the instrument after the plugin sees it
+    int through[17][128] {};
+    bool holdsBack = false;                 // Pass On may hold notes back
+    long long heldBack = 0;
 
     explicit Host (double rate = 48000.0) : sr (rate)
     {
@@ -122,17 +126,19 @@ struct Host
         midi.addEvents (in, 0, -1, 0);
         if (bypassed) proc.processBlockBypassed (audio, midi);
         else          proc.processBlock (audio, midi);
-        std::vector<juce::MidiMessage> through;
-        for (const auto meta : in) through.push_back (meta.getMessage());
+        struct Came { int at; juce::MidiMessage m; bool out = false; };
+        std::vector<Came> came;
+        for (const auto meta : in) came.push_back ({ meta.samplePosition, meta.getMessage() });
         for (const auto meta : midi)
         {
             const auto m = meta.getMessage();
             if (meta.samplePosition < 0 || meta.samplePosition >= std::max (1, n)) ++errors;
             // what came in is not ours to count
             bool passed = false;
-            for (auto it = through.begin(); it != through.end(); ++it)
-                if (it->getRawDataSize() == m.getRawDataSize() && std::memcmp (it->getRawData(), m.getRawData(), (size_t) m.getRawDataSize()) == 0)
-                { through.erase (it); passed = true; break; }
+            for (auto& c : came)
+                if (! c.out && c.at == meta.samplePosition && c.m.getRawDataSize() == m.getRawDataSize()
+                    && std::memcmp (c.m.getRawData(), m.getRawData(), (size_t) m.getRawDataSize()) == 0)
+                { c.out = passed = true; break; }
             if (! passed)
             {
                 if (m.isNoteOn())       { ++ons;  if (sounding[m.getChannel()][m.getNoteNumber()]++ != 0) ++errors; }
@@ -141,7 +147,21 @@ struct Host
             }
             if (keep) out.push_back ({ now + meta.samplePosition, m });
         }
-        errors += (long long) through.size();           // something that came in did not come out
+        for (const auto& c : came)                      // in the order they came in
+        {
+            const auto& m = c.m;
+            if (c.out)
+            {
+                if (m.isNoteOn())  ++through[m.getChannel()][m.getNoteNumber()];
+                if (m.isNoteOff()) through[m.getChannel()][m.getNoteNumber()] = 0;
+            }
+            else if (holdsBack && m.isNoteOnOrOff())     // held back by Pass On
+            {
+                ++heldBack;
+                if (m.isNoteOff() && through[m.getChannel()][m.getNoteNumber()] > 0) ++errors;   // its note-on went through
+            }
+            else ++errors;                              // something that came in did not come out
+        }
         if (head.playing)
         {
             const double adv = (double) n * head.bpm / 60.0 / sr;
@@ -155,6 +175,13 @@ struct Host
     void run (long long samples, int size = 512) { const long long end = now + samples; while (now < end) block ((int) std::min<long long> (size, end - now)); }
     void beats (double b, int size = 512) { run ((long long) std::llround (b * 60.0 / head.bpm * sr), size); }
     int held() const { int s = 0; for (auto& c : sounding) for (int v : c) s += v; return s; }
+    int stuckThrough() const { int s = 0; for (auto& c : through) for (int v : c) s += v > 0 ? 1 : 0; return s; }
+    void key (int note, bool down, int offset = 0, int n = 64, int channel = 1)
+    {
+        juce::MidiBuffer in;
+        in.addEvent (down ? juce::MidiMessage::noteOn (channel, note, (juce::uint8) 100) : juce::MidiMessage::noteOff (channel, note, (juce::uint8) 64), offset);
+        block (n, in);
+    }
     std::vector<Out> notes (int number, bool on = true) const
     {
         std::vector<Out> r;
@@ -191,7 +218,7 @@ static juce::StringArray dumpLayout (Proc& proc)
     return lines;
 }
 
-static const char* const kVersions[] = { "0.1.0" };          // every version that has a golden list and state
+static const char* const kVersions[] = { "0.1.0", "0.2.0" };          // every version that has a golden list and state
 static constexpr int kControlsIn010 = 125;
 
 // The value every control gets in a golden project: away from its default.
@@ -458,16 +485,6 @@ static void testClockControls()
         set (h.proc, "run", 0.0f); h.block (512); CHECK (h.held() == 0 && h.errors == 0, "With Logic again: silent");
         CHECK (juce::exactlyEqual (h.proc.getDisplay().bpm.load(), 90.0), "tempo shown");
     }
-    {   // Tempo source "Notes" arrives in milestone 2: until then it follows Logic
-        Host a, b; set (b.proc, "tempoSource", 2.0f); a.beats (8.0); b.beats (8.0);
-        CHECK (flat (a.out) == flat (b.out), "Notes behaves as Logic for now");
-    }
-    {   // the milestone-2 controls change nothing yet
-        Host a, b;
-        for (const char* id : { "listenChannel", "noteA", "noteD", "clockNote", "resetNote", "follow", "passOn" }) setIndex (param (b.proc, id), 2);
-        a.beats (8.0); b.beats (8.0);
-        CHECK (flat (a.out) == flat (b.out), "milestone-2 controls are stored only");
-    }
     {   // Tap, from the window (this thread) and from automation (another)
         Host h; set (h.proc, "tempoSource", 1.0f);
         double ms = 1000.0; h.proc.tapClock = [&ms] { return ms; };
@@ -516,6 +533,137 @@ static void testClockControls()
     }
 }
 
+// ------------------------------------------------------------------------------------------------ incoming MIDI
+
+static void useInput (Proc& p, int input, int source) { set (p, ZlParams::inputIds[input], (float) ZlParams::indexFromSource (input, source)); }
+static void only (Proc& p, int output, int note)
+{
+    for (int o = 0; o < zl::kNumOutputs; ++o) set (p, ZlParams::outputId (o, ZlParams::kOn), o == output ? 1.0f : 0.0f);
+    set (p, ZlParams::outputId (output, ZlParams::kNote), (float) note);
+}
+static long long firstAt (const Host& h, int note, bool on, long long from = 0)
+{
+    for (auto& o : h.notes (note, on)) if (o.t >= from) return o.t;
+    return -1;
+}
+
+static void testIncoming()
+{
+    {   // the MIDI-in controls are what the engine hears
+        Proc p;
+        const auto d = p.currentSettings();
+        CHECK (d.listenChannel == 0 && d.noteIn[0] == 36 && d.noteIn[3] == 41 && d.clockNote == 48 && d.resetNote == -1 && d.follow == 0 && d.passOn == zl::kPassUnused, "MIDI in defaults");
+        CHECK (param (p, "resetNote")->getCurrentValueAsText() == "Off" && param (p, "clockNote")->getCurrentValueAsText() == "C2", "shown as the menus show them: %s %s",
+               param (p, "resetNote")->getCurrentValueAsText().toRawUTF8(), param (p, "clockNote")->getCurrentValueAsText().toRawUTF8());
+        setIndex (param (p, "listenChannel"), 5); setIndex (param (p, "noteB"), 70); setIndex (param (p, "clockNote"), 24);
+        setIndex (param (p, "resetNote"), 25); setIndex (param (p, "follow"), 1); setIndex (param (p, "passOn"), 2);
+        const auto s = p.currentSettings();
+        CHECK (s.listenChannel == 5 && s.noteIn[1] == 70 && s.clockNote == 24 && s.resetNote == 24 && s.follow == 1 && s.passOn == zl::kPassNone,
+               "read back: %d %d %d %d", s.listenChannel, s.noteIn[1], s.clockNote, s.resetNote);
+    }
+    {   // a held note as a gate source, at its own sample; held back by Pass On: Unused
+        Host h; h.holdsBack = true; only (h.proc, zl::kNumClocks + zl::kAnd, 60); useInput (h.proc, zl::kInAndA, zl::kSrcNoteA);
+        h.beats (1.0, 256);
+        const long long on = h.now + 17; h.key (36, true, 17, 256); h.beats (1.0, 256);
+        CHECK (h.held() == 1 && firstAt (h, 60, true) == on, "held note opens the gate at its sample: %lld for %lld", firstAt (h, 60, true), on);
+        const long long off = h.now + 99; h.key (36, false, 99, 256);
+        CHECK (h.held() == 0 && firstAt (h, 60, false) == off, "and releasing it closes it: %lld for %lld", firstAt (h, 60, false), off);
+        CHECK (h.heldBack == 2 && h.stuckThrough() == 0 && h.errors == 0, "the used note is held back (%lld)", h.heldBack);
+        h.key (37, true); h.key (37, false);
+        CHECK (h.heldBack == 2 && h.errors == 0, "an unused note passes");
+    }
+    for (int passOn = 0; passOn < 3; ++passOn)
+    {   // Pass On: All, Unused, None
+        Host h; h.holdsBack = true; useInput (h.proc, zl::kInOrB, zl::kSrcNoteB); set (h.proc, "passOn", (float) passOn);
+        h.key (38, true); h.key (38, false); h.key (90, true); h.key (90, false);
+        const long long want = passOn == zl::kPassAll ? 0 : passOn == zl::kPassUnused ? 2 : 4;
+        CHECK (h.heldBack == want && h.errors == 0 && h.stuckThrough() == 0, "Pass On %d holds back %lld (want %lld)", passOn, h.heldBack, want);
+    }
+    for (int what = 0; what < 5; ++what)
+    {   // what passed in gets its note-off, whatever changes while it is held
+        Host h; h.holdsBack = true;
+        h.key (38, true);
+        CHECK (h.stuckThrough() == 1, "passed on");
+        if (what == 0) useInput (h.proc, zl::kInOrB, zl::kSrcNoteB);
+        if (what == 1) set (h.proc, "passOn", 2.0f);
+        if (what == 2) { set (h.proc, "tempoSource", 2.0f); set (h.proc, "clockNote", 38.0f); }
+        if (what == 3) set (h.proc, "resetNote", 39.0f);
+        if (what == 4) h.proc.reset();
+        h.block (256); h.key (38, false);
+        CHECK (h.stuckThrough() == 0 && h.errors == 0, "change %d while held: the note-off still passes", what);
+    }
+    {   // and one that was held back keeps its note-off back, unless the plugin is bypassed or reset
+        Host h; h.holdsBack = true; set (h.proc, "passOn", 2.0f); h.key (38, true); set (h.proc, "passOn", 0.0f); h.key (38, false);
+        CHECK (h.heldBack == 2 && h.errors == 0, "held back both ways");
+    }
+    auto holding = [] (Host& h) {
+        h.holdsBack = true; set (h.proc, "notChannel", 2.0f); useInput (h.proc, zl::kInOrB, zl::kSrcNoteB);
+        set (h.proc, "orOn", 1.0f); set (h.proc, "orChannel", 3.0f); set (h.proc, "orNote", 70.0f);
+        useInput (h.proc, zl::kInOrA, zl::kSrcEmpty);
+        h.beats (0.5, 256); h.key (38, true, 5, 256); h.beats (1.0, 256);
+        CHECK (h.sounding[3][70] == 1, "the held note sounds through OR");
+    };
+    {   Host h; holding (h); h.head.playing = false; h.block (256); CHECK (h.held() == 0 && h.errors == 0, "stop with a note held");
+        h.run (48000); CHECK (h.held() == 0, "stays ended"); h.key (38, false); CHECK (h.held() == 0 && h.errors == 0, "released while stopped");
+        h.out.clear(); h.head.playing = true; h.beats (2.0); CHECK (h.notes (70).empty(), "and not remembered"); h.end(); CHECK (h.held() == 0 && h.errors == 0, "balanced"); }
+    {   Host h; holding (h); juce::MidiBuffer none; h.block (256, none, true);
+        CHECK (h.held() == 0 && h.errors == 0 && h.proc.soundingCount() == 0, "bypass with a note held");
+        juce::MidiBuffer in; in.addEvent (juce::MidiMessage::noteOff (1, 38, (juce::uint8) 64), 3); h.block (256, in, true);
+        h.out.clear(); h.beats (2.0); CHECK (h.notes (70).empty(), "released while bypassed: not remembered"); h.end(); CHECK (h.held() == 0 && h.errors == 0 && h.stuckThrough() == 0, "balanced"); }
+    for (int how = 0; how < 3; ++how)
+    {   Host h; holding (h);
+        if (how == 0) h.proc.reset();
+        if (how == 1) h.proc.releaseResources();
+        if (how == 2) h.proc.prepareToPlay (48000.0, 512);
+        h.head.playing = false; h.block (256); CHECK (h.held() == 0 && h.errors == 0, "reset / removal %d with a note held", how); }
+    {   Host h; holding (h); juce::MidiBuffer in; in.addEvent (juce::MidiMessage::allNotesOff (3), 9); h.block (256, in);
+        CHECK (h.sounding[3][70] == 0 && h.errors == 0, "All Notes Off on the note's channel"); h.key (38, false); h.end(); CHECK (h.held() == 0 && h.errors == 0, "balanced"); }
+    for (const char* id : { "orNote", "orChannel", "orOn" })
+    {   Host h; holding (h); set (h.proc, id, juce::String (id) == "orNote" ? 50.0f : juce::String (id) == "orChannel" ? 7.0f : 0.0f);
+        h.block (64); CHECK (h.sounding[3][70] == 0, "changing %s with a note held", id); h.key (38, false); h.end(); CHECK (h.held() == 0 && h.errors == 0, "balanced"); }
+    {   // Reset Note restarts the clocks on the next beat
+        Host h; h.holdsBack = true; only (h.proc, 4, 60); set (h.proc, "resetNote", 21.0f);          // choice 21 = note 20
+        h.run (3 * 24000 - 480, 480); h.key (20, true, 400, 480); h.key (20, false, 0, 480); h.run (4 * 24000, 480);
+        const auto k = h.notes (60);
+        CHECK (k.size() >= 3 && k[0].t == 0 && k[1].t == 48000 && k[2].t == 72000, "reset note: second %lld, third %lld", k.size() > 1 ? k[1].t : -1, k.size() > 2 ? k[2].t : -1);
+        CHECK (h.heldBack == 2, "the reset note is held back");
+    }
+    {   // Tempo From: Notes
+        Host h; h.holdsBack = true; set (h.proc, "tempoSource", 2.0f); only (h.proc, 3, 60);
+        h.beats (2.0); CHECK (h.out.empty() && h.proc.getDisplay().waiting.load(), "silent and waiting for the first clock note");
+        const long long start = h.now;
+        for (int i = 0; i < 12; ++i) { h.key (48, true, 0, 480); h.run (4000 - 480, 480); h.key (48, false, 0, 480); h.run (28800 - 4000 - 480, 480); }   // 100 BPM
+        const auto k = h.notes (60);
+        CHECK (k.size() == 12, "one beat for each clock note: %d", (int) k.size());
+        long long worst = 0; for (size_t i = 3; i < k.size(); ++i) worst = std::max (worst, std::llabs (k[i].t - (start + (long long) i * 28800)));
+        CHECK (worst <= 2, "on the notes: %lld samples out", worst);
+        CHECK (std::fabs (h.proc.getDisplay().bpm.load() - 100.0) < 0.1, "tempo shown: %.2f", h.proc.getDisplay().bpm.load());
+        CHECK (h.heldBack == 24, "clock notes held back");
+        h.head.playing = false; h.block (512); CHECK (h.held() == 0 && h.errors == 0, "Logic stops: everything ends");
+    }
+    {   // loading each preset while playing: the controls change as the preset says, tempo and MIDI set-up stay
+        Host h; set (h.proc, "tempo", 99.0f); set (h.proc, "listenChannel", 7.0f); set (h.proc, "follow", 1.0f); set (h.proc, "noteA", 55.0f);
+        for (int round = 0; round < 3; ++round)
+            for (int i = zl::kNumPresets - 1; i >= 0; --i)
+            {
+                h.beats (1.7, 256);
+                h.proc.loadPreset (i);
+                const auto s = h.proc.currentSettings();
+                CHECK (zl::matchesPreset (i, s), "preset %d: the controls say it", i);
+                CHECK (s.tempoSource == 0 && std::fabs (s.tempo - 99.0) < 0.01 && s.run == 0 && s.listenChannel == 7 && s.follow == 1 && s.noteIn[0] == 55,
+                       "preset %d leaves tempo and MIDI set-up alone", i);
+                const auto before = h.ons; h.beats (8.0, 256);
+                CHECK (h.ons > before + 4, "preset %d plays", i);
+            }
+        h.proc.loadPreset (-1); h.proc.loadPreset (99);
+        h.end(); CHECK (h.held() == 0 && h.errors == 0, "presets while playing: balanced (%lld errors)", h.errors);
+        // a preset survives saving and reopening
+        h.proc.loadPreset (zl::kRhythmicVariations);
+        juce::MemoryBlock mb; h.proc.getStateInformation (mb); Proc p; p.setStateInformation (mb.getData(), (int) mb.getSize());
+        CHECK (zl::matchesPreset (zl::kRhythmicVariations, p.currentSettings()), "saved and reopened");
+    }
+}
+
 // Every control moved at random while Logic plays, stops, jumps, cycles and changes tempo.
 static void testFuzz()
 {
@@ -525,6 +673,8 @@ static void testFuzz()
         std::mt19937 rng (seed * 977u);
         Host h (seed % 2 ? 48000.0 : 96000.0);
         h.keep = false;
+        h.holdsBack = true;
+        bool down[3][8] {};
         double ms = 0.0; h.proc.tapClock = [&ms] { return ms; };
         auto params = allParams (h.proc);
         for (int o = 0; o < zl::kNumOutputs; ++o) { set (h.proc, ZlParams::outputId (o, ZlParams::kOn), 1.0f); set (h.proc, ZlParams::outputId (o, ZlParams::kNote), (float) (36 + o % 6)); }
@@ -539,6 +689,7 @@ static void testFuzz()
             if (i % 60 == 0)        // back to something that sounds
             {
                 set (h.proc, "probability", 0.0f);
+                set (h.proc, "tempoSource", 0.0f);
                 set (h.proc, "inAndA", (float) ZlParams::indexFromSource (zl::kInAndA, zl::kSrcClock5));
                 for (int o = 0; o < zl::kNumOutputs; ++o) set (h.proc, ZlParams::outputId (o, ZlParams::kOn), 1.0f);
                 h.head.playing = true;
@@ -548,20 +699,39 @@ static void testFuzz()
             if (rng() % 20 == 0) h.head.bpm = 40.0 + (double) (rng() % 2500) / 10.0;
             if (rng() % 50 == 0) { h.head.looping = ! h.head.looping; h.head.loopStart = (double) (rng() % 8); h.head.loopEnd = h.head.loopStart + 0.1 + (double) (rng() % 60) / 10.0; }
             if (rng() % 200 == 0) h.proc.reset();
+            if (rng() % 150 == 0) h.proc.loadPreset ((int) (rng() % zl::kNumPresets));
+            if (rng() % 25 == 0) useInput (h.proc, (int) (rng() % zl::kNumInputs), zl::kSrcNoteA + (int) (rng() % 5));
+            if (rng() % 90 == 0) { set (h.proc, "tempoSource", (float) (rng() % 3)); set (h.proc, "clockNote", (float) (36 + rng() % 8)); }
+            if (rng() % 90 == 0) set (h.proc, "resetNote", rng() % 2 ? 0.0f : (float) (37 + rng() % 8));
+            for (int o = 0; o < zl::kNumOutputs; ++o)       // 99 is the velocity of the incoming keys
+                if (juce::roundToInt (get (h.proc, ZlParams::outputId (o, ZlParams::kVelocity))) == 99) set (h.proc, ZlParams::outputId (o, ZlParams::kVelocity), 98.0f);
             juce::MidiBuffer in;
             const int n = 1 + (int) (rng() % 2048);
+            for (int k = (int) (rng() % 3), at = 0; k > 0; --k)
+            {   // keys going down and up
+                const int ch = 1 + (int) (rng() % 2), key = (int) (rng() % 8);
+                at = std::min (n - 1, at + (int) (rng() % (unsigned) n));
+                in.addEvent (down[ch][key] ? juce::MidiMessage::noteOff (ch, 36 + key, (juce::uint8) 64) : juce::MidiMessage::noteOn (ch, 36 + key, (juce::uint8) 99), at);
+                down[ch][key] = ! down[ch][key];
+            }
             if (rng() % 40 == 0) in.addEvent (juce::MidiMessage::allNotesOff (1 + (int) (rng() % 16)), (int) (rng() % (unsigned) n));
             h.block (n, in, rng() % 60 == 0);
             ++blocks;
         }
         set (h.proc, "run", 0.0f);
+        {   // let every key go
+            juce::MidiBuffer in;
+            for (int ch = 1; ch <= 2; ++ch) for (int key = 0; key < 8; ++key) if (down[ch][key]) in.addEvent (juce::MidiMessage::noteOff (ch, 36 + key, (juce::uint8) 64), 0);
+            h.block (512, in);
+        }
         h.end();
+        CHECK (h.stuckThrough() == 0, "seed %u: %d passed-on notes left without their note-off", seed, h.stuckThrough());
         CHECK (h.held() == 0 && h.proc.soundingCount() == 0, "seed %u: %d notes left", seed, h.held());
         CHECK (h.errors == 0, "seed %u: %lld errors", seed, h.errors);
         notes += h.ons; errors += h.errors; left += h.held();
     }
     CHECK (notes > 5000, "fuzz made notes: %lld", notes);
-    std::printf ("stuck-note fuzz (plugin): %lld blocks, %lld notes, %lld errors, %lld left sounding\n", blocks, notes, errors, left);
+    std::printf ("stuck-note fuzz (plugin, with incoming notes and presets): %lld blocks, %lld notes, %lld errors, %lld left sounding\n", blocks, notes, errors, left);
 }
 
 // ------------------------------------------------------------------------------------------------ 5. the panel
@@ -602,6 +772,24 @@ static void extremes (Proc& p)
         set (p, ZlParams::outputId (o, ZlParams::kVelocity), 127.0f);
         set (p, ZlParams::outputId (o, ZlParams::kLength), 1.0f);
     }
+}
+
+// The note clock running at 100 BPM, notes patched into the gates.
+static void noteSetUp (Host& h)
+{
+    set (h.proc, "tempoSource", 2.0f); set (h.proc, "resetNote", 51.0f);
+    useInput (h.proc, zl::kInAndA, zl::kSrcNoteA); useInput (h.proc, zl::kInAndB, zl::kSrcClock2);
+    useInput (h.proc, zl::kInOrA, zl::kSrcNoteB); useInput (h.proc, zl::kInOrB, zl::kSrcAnyNote);
+    useInput (h.proc, zl::kInXorA, zl::kSrcNoteC); useInput (h.proc, zl::kInXorB, zl::kSrcNoteD);
+    set (h.proc, "andOn", 1.0f); set (h.proc, "orOn", 1.0f);
+    for (int i = 0; i < 6; ++i) { h.key (48, true, 0, 480); h.run (8000, 480); h.key (48, false, 0, 480); h.run (28800 - 8000 - 960, 480); }
+    h.key (36, true, 0, 480); h.run (4800, 480);
+}
+static void widestMidi (Proc& p)
+{
+    set (p, "tempoSource", 2.0f); set (p, "listenChannel", 16.0f); set (p, "follow", 1.0f); set (p, "passOn", 1.0f);
+    for (const char* id : { "noteA", "noteB", "noteC", "noteD", "clockNote" }) set (p, id, 116.0f);       // G#7
+    set (p, "resetNote", 117.0f);
 }
 
 struct Window
@@ -648,6 +836,11 @@ static void testTexts()
         { "count-in", [] (Host& h) { h.head.ppq = -4.0; h.beats (1.0); } },
         { "free running", [] (Host& h) { set (h.proc, "tempoSource", 1.0f); set (h.proc, "run", 1.0f); set (h.proc, "probability", 99.0f); h.head.playing = false; h.run (48000); } },
         { "stopped, nothing", [] (Host& h) { set (h.proc, "probability", 100.0f); h.head.playing = false; h.block (512); } },
+        { "waiting for clock notes", [] (Host& h) { set (h.proc, "tempoSource", 2.0f); h.beats (1.0); } },
+        { "note clock and notes", [] (Host& h) { noteSetUp (h); } },
+        { "widest MIDI in", [] (Host& h) { widestMidi (h.proc); h.beats (1.0); } },
+        { "preset: variations", [] (Host& h) { h.proc.loadPreset (zl::kRhythmicVariations); h.beats (1.3); } },
+        { "preset: keys", [] (Host& h) { h.proc.loadPreset (zl::kKeysAgainstClock); h.beats (1.3); } },
         { "coin toss", [] (Host& h) { set (h.proc, "probability", -1.0f); set (h.proc, "spread", 4.0f); h.beats (1.0); } } };
     for (const auto& st : states)
     {
@@ -813,7 +1006,14 @@ static void testPanel()
         auto enabled = [&] (const char* id) { auto* c = w.panel().find (id); return c != nullptr && c->isEnabled(); };
         CHECK (alpha ("tempo") < 0.5f && ! enabled ("tap") && enabled ("reset"), "Logic tempo: Tempo and Tap dimmed");
         CHECK (alpha ("pattern") < 0.5f && alpha ("unlockAll") < 0.5f && ! enabled ("c1Lock"), "100 %%, nothing locked, Regular: Pattern, Unlock and locks dimmed");
-        CHECK (! enabled ("noteA") && alpha ("noteA") < 0.5f && ! enabled ("presets"), "milestone 2 dimmed");
+        CHECK (alpha ("noteA") < 0.5f && alpha ("listenChannel") < 0.5f && alpha ("clockNote") < 0.5f && alpha ("follow") < 0.5f, "nothing uses MIDI yet: those menus faded");
+        CHECK (enabled ("noteA") && enabled ("listenChannel") && enabled ("clockNote") && enabled ("follow") && enabled ("presets"), "but all can be used");
+        CHECK (alpha ("resetNote") > 0.9f && alpha ("passOn") > 0.9f && alpha ("presets") > 0.9f, "Reset note, Pass On and Presets never fade");
+        useInput (h.proc, zl::kInOrB, zl::kSrcNoteA); w.panel().tick();
+        CHECK (alpha ("noteA") > 0.9f && alpha ("listenChannel") > 0.9f && alpha ("noteB") < 0.5f && alpha ("clockNote") < 0.5f, "Note A patched");
+        set (h.proc, "tempoSource", 2.0f); w.panel().tick();
+        CHECK (alpha ("clockNote") > 0.9f && alpha ("follow") > 0.9f && alpha ("run") > 0.9f && alpha ("tempo") < 0.5f && ! enabled ("tap"), "Tempo From: Notes");
+        set (h.proc, "tempoSource", 0.0f); useInput (h.proc, zl::kInOrB, zl::kSrcEmpty); w.panel().tick();
         CHECK (alpha ("c1Note") < 0.9f && alpha ("c3Note") > 0.9f, "an output that is off is dimmed");
         set (h.proc, "tempoSource", 1.0f); set (h.proc, "probability", 30.0f); set (h.proc, "mode", 0.0f); set (h.proc, "c1On", 1.0f);
         w.panel().tick();
@@ -852,6 +1052,47 @@ static void testPanel()
         set (h.proc, "probability", 38.0f); h.head.playing = true; h.head.ppq = 0.0; h.beats (2.6); w.panel().tick();
         const auto& m = w.panel().getView();
         CHECK (m.maskOn[3] && m.mask[3] == zl::maskBits (1, 3, 5) && m.step[3] == 2 && m.chance[3] == "5 of 8" && m.probability == "MASK 5 OF 8", "mask and its step: %d %s", m.step[3], m.probability.toRawUTF8());
+    }
+    {   // the preset box and the new menus
+        Host h; h.beats (0.5);
+        Window w (h.proc);
+        w.panel().tick();
+        auto* presets = dynamic_cast<juce::ComboBox*> (w.panel().find ("presets"));
+        CHECK (presets != nullptr && presets->getNumItems() == zl::kNumPresets && presets->getText() == "Backbeat (start here)", "first load shows Backbeat");
+        if (presets != nullptr)
+        {
+            for (int i = zl::kNumPresets - 1; i >= 0; --i)
+            {
+                presets->setSelectedItemIndex (i, juce::sendNotificationSync);
+                CHECK (zl::matchesPreset (i, h.proc.currentSettings()) && presets->getText() == zl::presetName (i), "choosing preset %d: %s", i, presets->getText().toRawUTF8());
+            }
+            set (h.proc, "spread", 3.0f); w.panel().tick();
+            CHECK (presets->getSelectedId() == 0 && presets->getProperties()["shown"].toString() == "Choose a preset", "changed: no preset named");
+            set (h.proc, "spread", 0.0f); w.panel().tick();
+            CHECK (presets->getText() == "Backbeat (start here)", "and back");
+            set (h.proc, "tempo", 77.0f); set (h.proc, "listenChannel", 2.0f); w.panel().tick();
+            CHECK (presets->getText() == "Backbeat (start here)", "tempo and MIDI set-up are not part of a preset");
+        }
+        auto* reset = dynamic_cast<juce::ComboBox*> (w.panel().find ("resetNote"));
+        CHECK (reset != nullptr && reset->getNumItems() == 129 && reset->getText() == "Off", "reset note menu: %d", reset != nullptr ? reset->getNumItems() : 0);
+        if (reset != nullptr)
+        {
+            reset->setSelectedItemIndex (61, juce::sendNotificationSync);
+            CHECK (h.proc.currentSettings().resetNote == 60 && reset->getText() == "C3", "choosing from the reset menu: %d %s", h.proc.currentSettings().resetNote, reset->getText().toRawUTF8());
+        }
+        auto* src = dynamic_cast<juce::ComboBox*> (w.panel().find ("inXorB"));
+        if (src != nullptr)
+        {
+            src->setSelectedItemIndex (ZlParams::indexFromSource (zl::kInXorB, zl::kSrcAnyNote), juce::sendNotificationSync);
+            CHECK (h.proc.currentSettings().input[zl::kInXorB] == zl::kSrcAnyNote && src->isItemEnabled (src->getSelectedId()), "a note source can be chosen");
+        }
+        else CHECK (false, "input menu");
+        set (h.proc, "listenChannel", 0.0f);
+        set (h.proc, "tempoSource", 2.0f); h.beats (0.5); w.panel().tick();
+        CHECK (w.panel().getView().state == "WAITING" && w.panel().getView().position == "FOR THE CLOCK NOTE", "waiting: %s %s",
+               w.panel().getView().state.toRawUTF8(), w.panel().getView().position.toRawUTF8());
+        h.key (48, true); w.panel().tick();
+        CHECK (w.panel().getView().state == "PLAYING", "a clock note: %s", w.panel().getView().state.toRawUTF8());
     }
     // zoom: five sizes, remembered with the project
     for (int z = 0; z < Proc::kNumZooms; ++z)
@@ -940,6 +1181,10 @@ static void writeSnapshots (const juce::File& dir)
     shoot ("panel-6-size-75.png", [] (Host& h) { h.beats (1.05); }, 0);
     shoot ("panel-7-size-200.png", [] (Host& h) { patched (h.proc); h.beats (7.3); }, 4);
     shoot ("panel-8-stopped.png", [] (Host& h) { h.head.playing = false; h.block (512); });
+    shoot ("panel-9-note-clock.png", [] (Host& h) { noteSetUp (h); });
+    shoot ("panel-10-waiting-for-clock-note.png", [] (Host& h) { set (h.proc, "tempoSource", 2.0f); h.beats (1.0); });
+    shoot ("panel-11-preset-keys.png", [] (Host& h) { h.proc.loadPreset (zl::kKeysAgainstClock); h.beats (1.3); h.key (60, true); h.beats (0.3); });
+    shoot ("panel-12-preset-variations.png", [] (Host& h) { h.proc.loadPreset (zl::kRhythmicVariations); h.beats (1.05); });
 }
 
 int main (int argc, char** argv)
@@ -964,6 +1209,7 @@ int main (int argc, char** argv)
     testPassThrough();
     testStops();
     testClockControls();
+    testIncoming();
     testFuzz();
     testPanel();
     testTexts();

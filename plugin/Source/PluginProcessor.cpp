@@ -77,9 +77,8 @@ zl::HostBlock ZeitlogikAudioProcessor::hostBlock()
     return h;
 }
 
-// The whole MIDI path. Everything that comes in passes on unchanged at its own sample (milestone 1 uses none of it as a
-// source); the engine's notes are added in between. All Notes Off / All Sound Off also switch off, at that sample, every
-// note the plugin has sent on that channel.
+// The whole MIDI path. Everything that comes in passes on unchanged at its own sample, except the notes Pass On holds
+// back; keys and All Notes Off also go to the engine, and its notes are added in between.
 void ZeitlogikAudioProcessor::process (juce::AudioBuffer<float>* audio, juce::MidiBuffer& midi, int numSamples, bool bypassed)
 {
     if (audio != nullptr) audio->clear();
@@ -88,24 +87,18 @@ void ZeitlogikAudioProcessor::process (juce::AudioBuffer<float>* audio, juce::Mi
     BufferSink sink (out, last);
 
     if (pendingStop.exchange (false))
+    {
         engine.stop (0, sink);
+        passed.clear();
+    }
 
     if (bypassed)
     {
         engine.stop (0, sink);
+        passed.clear();                      // everything passes, so every later note-off must too
         out.addEvents (midi, 0, -1, 0);
         midi.swapWith (out);
         return;
-    }
-
-    int numEvents = 0;
-    for (const auto meta : midi)
-    {
-        const auto m = meta.getMessage();
-        const int at = juce::jlimit (0, last, meta.samplePosition);
-        if ((m.isAllNotesOff() || m.isAllSoundOff()) && numEvents < (int) events.size())
-            events[(size_t) numEvents++] = { at, m.getChannel() };
-        out.addEvent (meta.data, meta.numBytes, at);
     }
 
     // The counts first: a tapped tempo is written before its count goes up, so a new count always comes with it.
@@ -115,8 +108,40 @@ void ZeitlogikAudioProcessor::process (juce::AudioBuffer<float>* audio, juce::Mi
     tempoSeen = s.tempo;
     s.tapCount = taps_;
     s.resetCount = resetCount.load();
+    const zl::Wiring wiring = zl::resolve (s.input);
+
+    int numEvents = 0;
+    bool tooMany = false;
+    auto list = [&] (const zl::InputEvent& e)
+    {
+        if (numEvents < (int) events.size()) events[(size_t) numEvents++] = e;
+        else tooMany = true;
+    };
+    for (const auto meta : midi)
+    {
+        const auto m = meta.getMessage();
+        const int at = juce::jlimit (0, last, meta.samplePosition);
+        bool pass = true;
+        if (m.isNoteOn())
+        {
+            pass = passed.noteOn (m.getChannel(), m.getNoteNumber(), zl::passesOn (s, wiring, m.getChannel(), m.getNoteNumber()));
+            list ({ at, 0, m.getChannel(), m.getNoteNumber(), true });
+        }
+        else if (m.isNoteOff())
+        {
+            pass = passed.noteOff (m.getChannel(), m.getNoteNumber());
+            list ({ at, 0, m.getChannel(), m.getNoteNumber(), false });
+        }
+        else if (m.isAllNotesOff() || m.isAllSoundOff())
+        {
+            passed.allOff (m.getChannel());
+            list ({ at, m.getChannel() });
+        }
+        if (pass) out.addEvent (meta.data, meta.numBytes, at);
+    }
 
     engine.process (s, hostBlock(), numSamples, sink, events.data(), numEvents);
+    if (tooMany) engine.forgetKeys();        // some were not listed: better every key up than one stuck down
     midi.swapWith (out);
 }
 
@@ -193,6 +218,44 @@ void ZeitlogikAudioProcessor::stepPattern (int by)
 {
     const int p = juce::roundToInt (value (ZlParams::pattern));
     setValue (ZlParams::pattern, (float) (((p - 1 + by) % 999 + 999) % 999 + 1));
+}
+
+// ------------------------------------------------------------------------------------------------ factory presets
+
+void ZeitlogikAudioProcessor::loadPreset (int preset)
+{
+    using namespace ZlParams;
+    if (preset < 0 || preset >= zl::kNumPresets) return;
+    const zl::Settings s = zl::applyPreset (preset, reader.read());
+    auto put = [this] (const juce::String& id, int v)
+    {
+        if (juce::roundToInt (value (id)) != v) setValue (id, (float) v);
+    };
+    for (int o = 0; o < zl::kNumOutputs; ++o)           // outputs off first, so nothing half-set plays
+        if (! s.out[o].on) put (outputId (o, kOn), 0);
+    put (resetEvery, s.resetEvery);
+    put (spread, s.spread);
+    put (probability, s.probability);
+    put (pulseWidth, s.pulseWidth);
+    put (mode, s.mode);
+    put (pattern, s.pattern);
+    put (passOn, s.passOn);
+    for (int c = 0; c < zl::kNumClocks; ++c)
+    {
+        put (clockId (c, kLockSpread), s.lock[c].spread);
+        put (clockId (c, kLockProb), s.lock[c].probability);
+        put (clockId (c, kLockPattern), s.lock[c].pattern);
+        put (clockId (c, kLock), s.lock[c].on ? 1 : 0);
+    }
+    for (int i = 0; i < zl::kNumInputs; ++i) put (inputIds[i], indexFromSource (i, s.input[i]));
+    for (int o = 0; o < zl::kNumOutputs; ++o)
+    {
+        put (outputId (o, kNote), s.out[o].note);
+        put (outputId (o, kChannel), s.out[o].channel);
+        put (outputId (o, kVelocity), s.out[o].velocity);
+        put (outputId (o, kLength), s.out[o].length);
+        put (outputId (o, kOn), s.out[o].on ? 1 : 0);
+    }
 }
 
 // ------------------------------------------------------------------------------------------------ saved state

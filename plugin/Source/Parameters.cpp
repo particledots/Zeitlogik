@@ -161,7 +161,7 @@ Layout createLayout()
     for (int g = 0; g < zl::kNumGates; ++g)
         addOutput (l, gatePrefix[g], zl::gateName (g), d.out[zl::kNumClocks + g]);
 
-    // MIDI in, for milestone 2 (9)
+    // MIDI in (9)
     juce::StringArray channels { "All" };
     for (int c = 1; c <= 16; ++c) channels.add (juce::String (c));
     addChoice (l, listenChannel, "Listen Channel", channels, 0);
@@ -187,6 +187,8 @@ Reader::Reader (const juce::AudioProcessorValueTreeState& a)
     for (int c = 0; c < zl::kNumClocks; ++c) for (int k = 0; k < kNumClockParts; ++k) clock[c][k] = find (clockId (c, k));
     for (int g = 0; g < zl::kNumGates; ++g) for (int k = 0; k < kNumGateParts; ++k) gate[g][k] = find (gateId (g, k));
     for (int i = 0; i < zl::kNumInputs; ++i) input[i] = find (inputIds[i]);
+    const char* in[9] = { listenChannel, noteInIds[0], noteInIds[1], noteInIds[2], noteInIds[3], clockNote, resetNote, follow, passOn };
+    for (int i = 0; i < 9; ++i) midiIn[i] = find (in[i]);
 }
 
 zl::Settings Reader::read() const
@@ -220,6 +222,12 @@ zl::Settings Reader::read() const
     }
     for (int g = 0; g < zl::kNumGates; ++g) output (s.out[zl::kNumClocks + g], gate[g]);
     for (int i = 0; i < zl::kNumInputs; ++i) s.input[i] = sourceFromIndex (i, v (input[i]));
+    s.listenChannel = v (midiIn[0]);                      // 0 = All
+    for (int i = 0; i < 4; ++i) s.noteIn[i] = v (midiIn[1 + i]);
+    s.clockNote = v (midiIn[5]);
+    s.resetNote = v (midiIn[6]) - 1;                      // -1 = Off
+    s.follow    = v (midiIn[7]);
+    s.passOn    = v (midiIn[8]);
     return s;
 }
 }

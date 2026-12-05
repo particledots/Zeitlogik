@@ -3,6 +3,7 @@
 // out by a second, deliberately plain method, not by asking the engine.
 
 #include <zl/Engine.h>
+#include <zl/Presets.h>
 #include <zl/TapTempo.h>
 
 #include <algorithm>
@@ -91,7 +92,8 @@ struct Sim
         return h;
     }
 
-    void block (int n, const InputEvent* in = nullptr, int numIn = 0)
+    // How long the host really makes a block of n samples (one that cuts blocks at the cycle's end).
+    int cut (int n) const
     {
         if (looping && playing && cycleStyle == 0)
         {
@@ -99,6 +101,12 @@ struct Sim
             const double x = (loopEnd - beatsAt (now)) / perSample;
             if (x > 0.5 && x < (double) n) n = (int) std::ceil (x - 1e-4);
         }
+        return n;
+    }
+
+    void block (int n, const InputEvent* in = nullptr, int numIn = 0)
+    {
+        n = cut (n);
         const HostBlock h = host();
         r.blockStart = now; r.blockSize = n; r.lastOffset = 0;
         e.process (s, h, n, r, in, numIn);
@@ -924,6 +932,588 @@ static void testStuck()
     std::printf ("stuck-note fuzz: %lld blocks, %lld notes, %lld errors, %lld left sounding\n", blocks, notes, errs + order, left);
 }
 
+// ------------------------------------------------------------------------------------------------ incoming notes
+
+// A key going down or up at an absolute sample.
+struct Key { long long t; int ch, note; bool down; };
+
+// Plays `total` samples with these keys (in time order), in blocks of `size` (0: sizes at random).
+static void playKeys (Sim& s, const std::vector<Key>& keys, long long total, int size, unsigned seed = 1)
+{
+    std::mt19937 rng (seed);
+    const long long end = s.now + total;
+    size_t k = 0;
+    while (k < keys.size() && keys[k].t < s.now) ++k;
+    std::vector<InputEvent> in;
+    while (s.now < end)
+    {
+        const int n = s.cut ((int) std::min<long long> (size > 0 ? size : 1 + (long long) (rng() % 3000), end - s.now));
+        in.clear();
+        for (; k < keys.size() && keys[k].t < s.now + n; ++k)
+        {
+            InputEvent e;
+            e.offset = (int) (keys[k].t - s.now);
+            e.noteChannel = keys[k].ch; e.note = keys[k].note; e.down = keys[k].down;
+            in.push_back (e);
+        }
+        s.block (n, in.data(), (int) in.size());
+    }
+}
+
+static void press (std::vector<Key>& v, long long on, long long off, int note, int ch = 1)
+{
+    v.push_back ({ on, ch, note, true });
+    v.push_back ({ off, ch, note, false });
+}
+static void inOrder (std::vector<Key>& v)
+{
+    std::stable_sort (v.begin(), v.end(), [] (const Key& a, const Key& b) { return a.t < b.t; });
+}
+static void onlyOutput (Settings& s, int output, int note)
+{
+    for (auto& o : s.out) o.on = false;
+    s.out[output].on = true;
+    s.out[output].note = note;
+}
+
+static void testNoteRules()
+{
+    Settings s;
+    CHECK (s.listenChannel == 0 && s.noteIn[0] == 36 && s.noteIn[1] == 38 && s.noteIn[2] == 40 && s.noteIn[3] == 41 && s.clockNote == 48
+           && s.resetNote == -1 && s.follow == kFollowSmart && s.passOn == kPassUnused, "MIDI in defaults, as the controls");
+    Keys k;
+    k.set (1, 36, true);
+    CHECK (noteBits (s, k) == (1u | 16u), "Note A and Any (%u)", noteBits (s, k));
+    s.listenChannel = 2;  CHECK (noteBits (s, k) == 0, "another channel is not heard");
+    k.set (2, 38, true);  CHECK (noteBits (s, k) == (2u | 16u), "Note B on channel 2");
+    s.listenChannel = 0;  CHECK (noteBits (s, k) == (1u | 2u | 16u), "all channels");
+    k.set (1, 36, true); k.set (1, 36, false);
+    CHECK (noteBits (s, k) == (2u | 16u), "one note-off lets a key go, even after two note-ons");
+    k.set (1, 36, false); k.set (2, 38, false);
+    CHECK (noteBits (s, k) == 0 && k.count (0) == 0, "all up");
+    // Any Note leaves out the Clock Note (when the notes are the clock) and the Reset note
+    k.set (1, 48, true);
+    CHECK (noteBits (s, k) == 16u, "the clock note is an ordinary key while Logic is the clock");
+    s.tempoSource = kFromNotes; CHECK (noteBits (s, k) == 0, "but not Any Note when it is the clock");
+    s.resetNote = 48; CHECK (noteBits (s, k) == 0, "clock and reset on one note, counted once");
+    k.set (1, 50, true); CHECK (noteBits (s, k) == 16u, "another key still counts");
+    s.tempoSource = kFromLogic; s.resetNote = 50; CHECK (noteBits (s, k) == 16u, "48 counts again, 50 is the reset");
+    k.set (1, 48, false); CHECK (noteBits (s, k) == 0, "the reset note alone is no Any Note");
+
+    // what is used, and what passes on
+    Settings d;
+    Wiring w = resolve (d.input);
+    for (int note = 0; note < 128; ++note)
+        CHECK (! noteUsed (d, w, 1, note) && passesOn (d, w, 1, note), "first load uses no note (%d)", note);
+    d.input[kInOrB] = kSrcNoteB; w = resolve (d.input);
+    CHECK (noteUsed (d, w, 1, 38) && ! noteUsed (d, w, 1, 36) && ! passesOn (d, w, 5, 38) && passesOn (d, w, 5, 36), "Unused holds back Note B only");
+    d.passOn = kPassAll;  CHECK (passesOn (d, w, 1, 38) && passesOn (d, w, 1, 36), "All");
+    d.passOn = kPassNone; CHECK (! passesOn (d, w, 1, 38) && ! passesOn (d, w, 1, 36), "None");
+    d.passOn = kPassUnused; d.listenChannel = 3;
+    CHECK (passesOn (d, w, 1, 38) && ! passesOn (d, w, 3, 38), "only the listened channel is used");
+    d.listenChannel = 0; d.resetNote = 20; CHECK (! passesOn (d, w, 1, 20), "the reset note is used");
+    d.tempoSource = kFromNotes; CHECK (! passesOn (d, w, 1, 48), "the clock note is used");
+    d.input[kInXorA] = kSrcAnyNote; w = resolve (d.input);
+    CHECK (! passesOn (d, w, 1, 100), "Any Note uses every key");
+
+    PassRecord r;
+    CHECK (r.noteOn (1, 60, true) && r.noteOff (1, 60), "passed on, so its off passes");
+    CHECK (! r.noteOn (1, 60, false) && ! r.noteOff (1, 60), "held back, so is its off");
+    CHECK (r.noteOff (1, 60), "an off never heard of passes");
+    r.noteOn (1, 60, true); r.noteOn (1, 60, false); CHECK (r.noteOff (1, 60), "once one on passed, the off passes");
+    r.noteOn (1, 60, false); r.noteOn (1, 60, true); CHECK (r.noteOff (1, 60), "either way round");
+    r.noteOn (1, 60, false); r.allOff (1); CHECK (r.noteOff (1, 60), "All Notes Off clears the record");
+    r.noteOn (2, 60, false); r.clear(); CHECK (r.noteOff (2, 60), "so does clear");
+}
+
+static void testNoteGates()
+{
+    // Each note source straight through AND (AND B on its normal): the output follows the key, to the sample.
+    for (int which = 0; which < 5; ++which)
+    {
+        Sim s; onlyOutput (s.s, kNumClocks + kAnd, 60);
+        s.s.input[kInAndA] = kSrcNoteA + which;
+        const int note = which < 4 ? s.s.noteIn[which] : 99;
+        std::vector<Key> keys;
+        press (keys, 1000, 5000, note);
+        press (keys, 30000, 30700, note);
+        press (keys, 50001, 90000, which < 4 ? note + 20 : note + 1);     // another key: only Any Note hears it
+        playKeys (s, keys, 96000, 512); s.end();
+        const auto v = of (s.r.ev, 60);
+        const size_t want = which == 4 ? 6 : 4;
+        CHECK (v.size() == want, "source %d: %d events", which, (int) v.size());
+        if (v.size() >= 4) CHECK (v[0].on && v[0].t == 1000 && ! v[1].on && v[1].t == 5000 && v[2].t == 30000 && v[3].t == 30700, "source %d: %s %s", which, show (v[0]).c_str(), show (v[1]).c_str());
+        CHECK (s.r.held() == 0 && s.r.errors == 0 && s.r.orderErrors == 0, "balanced");
+    }
+    // Two keys through XOR and OR: the truth tables, from the keys.
+    {
+        Sim s; for (auto& o : s.s.out) o.on = false;
+        s.s.input[kInAndA] = kSrcEmpty;
+        s.s.input[kInXorA] = kSrcNoteA; s.s.input[kInXorB] = kSrcNoteB;
+        s.s.input[kInOrA] = kSrcNoteA;  s.s.input[kInOrB] = kSrcNoteB;
+        s.s.out[kNumClocks + kXor] = { true, 60, 1, 100, kLenGate };
+        s.s.out[kNumClocks + kOr] = { true, 61, 1, 100, kLenGate };
+        std::vector<Key> keys;
+        press (keys, 1000, 4000, 36); press (keys, 2000, 5000, 38); inOrder (keys);
+        playKeys (s, keys, 24000, 333); s.end();
+        const auto x = of (s.r.ev, 60), o = of (s.r.ev, 61);
+        CHECK (x.size() == 4 && x[0].t == 1000 && x[1].t == 2000 && x[2].t == 4000 && x[3].t == 5000, "XOR of two keys: %d", (int) x.size());
+        CHECK (o.size() == 2 && o[0].t == 1000 && o[1].t == 5000, "OR of two keys: %d", (int) o.size());
+    }
+    // A key gating a clock: sixteenths only while it is held, and at once if pressed while the clock is high.
+    {
+        Sim s; onlyOutput (s.s, kNumClocks + kAnd, 60);
+        s.s.input[kInAndA] = kSrcNoteA; s.s.input[kInAndB] = kSrcClock2;      // sixteenths: 6000 samples, high 3000
+        std::vector<Key> keys; press (keys, 25000, 43000, 36);
+        playKeys (s, keys, 96000, 512); s.end();
+        const auto v = of (s.r.ev, 60);
+        const long long want[] = { 25000, 27000, 30000, 33000, 36000, 39000, 42000, 43000 };
+        CHECK (v.size() == 8, "key times clock: %d events", (int) v.size());
+        for (size_t i = 0; i < v.size() && i < 8; ++i) CHECK (v[i].t == want[i] && v[i].on == (i % 2 == 0), "event %d: %s", (int) i, show (v[i]).c_str());
+    }
+    // A fixed length from a key.
+    {
+        Sim s; onlyOutput (s.s, kNumClocks + kAnd, 60); s.s.input[kInAndA] = kSrcNoteA;
+        s.s.out[kNumClocks + kAnd].length = kLen16;
+        std::vector<Key> keys; press (keys, 1000, 40000, 36);
+        playKeys (s, keys, 48000, 480);
+        const auto v = of (s.r.ev, 60);
+        CHECK (v.size() == 2 && v[1].t == 7000, "1/16 from a key: %d, ends %lld", (int) v.size(), v.size() > 1 ? v[1].t : -1);
+    }
+    // Keys on the beat, exactly and one sample early (a host that rounds the other way), at any block size: a key
+    // that swaps places with a clock pulse makes no sliver of a note.
+    for (int early = 0; early <= 1; ++early)
+        for (int size : { 1, 7, 512, 4000, 23999, 24000, 24001, 0 })
+        {
+            Sim s; onlyOutput (s.s, kNumClocks + kXor, 60);
+            s.s.input[kInXorA] = kSrcClock4; s.s.input[kInXorB] = kSrcNoteA; s.s.pulseWidth = 50;
+            std::vector<Key> keys;
+            for (int beat = 1; beat < 8; beat += 2) press (keys, beat * 24000 - early, (beat + 1) * 24000 - early, 36);
+            playKeys (s, keys, 9 * 24000, size); s.end();
+            // XOR of (clock: high first half of each beat) and (key: held on odd beats): on even beats high first half, on odd beats high second half
+            std::vector<long long> want;
+            auto level = [] (long long t) { const long long b = t / 24000; const bool clock = t % 24000 < 12000, key = b % 2 == 1 && b < 8; return clock != key; };
+            bool was = false;
+            for (long long t = 0; t < 9 * 24000; t += 12000) { const bool now = level (t); if (now != was) want.push_back (t); was = now; }
+            const auto v = of (s.r.ev, 60);
+            bool match = v.size() >= want.size();
+            for (size_t i = 0; match && i < want.size(); ++i) match = std::llabs (v[i].t - want[i]) <= 0;
+            CHECK (match, "key on the beat, %d early, block %d: %d events against %d, first odd one %s", early, size, (int) v.size(), (int) want.size(), v.size() > 2 ? show (v[2]).c_str() : "-");
+            CHECK (s.r.held() == 0 && s.r.errors == 0 && s.r.orderErrors == 0, "balanced (%lld, %lld)", s.r.errors, s.r.orderErrors);
+        }
+    // Random keys against everything, in Logic and Internal time: block size makes no difference.
+    for (int round = 0; round < 30; ++round)
+    {
+        std::mt19937 rng (400u + (unsigned) round);
+        Settings st; randomSettings (st, rng, false);
+        for (int i = 0; i < kNumInputs; ++i) if (rng() % 2) st.input[i] = kSrcNoteA + (int) (rng() % 5);
+        st.resetNote = round % 3 == 0 ? 30 : -1;
+        st.tempoSource = round % 4 == 0 ? kFromInternal : kFromLogic;
+        for (auto& o : st.out) o.on = true;
+        std::vector<Key> keys;
+        for (int i = 0; i < 120; ++i)
+        {
+            const int note = rng() % 6 == 0 ? 30 : 36 + (int) (rng() % 7);
+            long long on = (long long) (rng() % 190000);
+            if (rng() % 2) on = on / 6000 * 6000 - (rng() % 2 ? 1 : 0);      // many right on the grid
+            on = std::max (0LL, on);
+            press (keys, on, on + 1 + (long long) (rng() % 30000), note, 1 + (int) (rng() % 2));
+        }
+        inOrder (keys);
+        std::vector<Ev> first;
+        for (int size : { 512, 1, 64, 6000, 8192, 0 })
+        {
+            Sim s; s.s = st; playKeys (s, keys, 240000, size, (unsigned) round); s.end();
+            CHECK (s.r.held() == 0 && s.r.errors == 0 && s.r.orderErrors == 0, "keys round %d block %d: %d held, %lld errors, %lld order", round, size, s.r.held(), s.r.errors, s.r.orderErrors);
+            std::vector<Ev> v = s.r.ev;
+            while (! v.empty() && v.back().t >= 240000) v.pop_back();
+            std::stable_sort (v.begin(), v.end(), [] (const Ev& a, const Ev& b) { return a.t != b.t ? a.t < b.t : a.on != b.on ? b.on : a.note != b.note ? a.note < b.note : a.ch < b.ch; });
+            std::string why;
+            if (size == 512) first = v;
+            else CHECK (same (v, first, why), "keys round %d: block %d differs: %s", round, size, why.c_str());
+        }
+    }
+}
+
+static void testResetNote()
+{
+    for (int early = 0; early <= 1; ++early)
+    {   // a Reset note on a beat restarts the clocks on that beat; one between beats, on the next
+        Sim s; onlyOutput (s.s, 4, 60); s.s.resetNote = 20;                   // half notes: beats 0, 2, 4 ...
+        std::vector<Key> keys;
+        press (keys, 3 * 24000 - early, 3 * 24000 + 100, 20);
+        press (keys, 6 * 24000 + 9000, 6 * 24000 + 9100, 20);
+        playKeys (s, keys, 11 * 24000, 512); s.end();
+        const auto v = ons (s.r.ev, 60);
+        const long long want[] = { 0, 2, 3, 5, 7, 9 };
+        CHECK (v.size() == 6, "reset note, %d early: %d notes", early, (int) v.size());
+        for (size_t i = 0; i < v.size() && i < 6; ++i) CHECK (v[i].t == want[i] * 24000, "note %d at %lld", (int) i, v[i].t);
+        CHECK (s.r.held() == 0 && s.r.errors == 0, "balanced");
+    }
+    {   // two in one long block
+        Sim s; onlyOutput (s.s, 4, 60); s.s.resetNote = 20;
+        std::vector<Key> keys; press (keys, 30000, 30100, 20); press (keys, 80000, 80100, 20);
+        playKeys (s, keys, 8 * 24000, 8 * 24000); s.end();
+        const auto v = ons (s.r.ev, 60);
+        const long long want[] = { 0, 2, 4, 6 };
+        CHECK (v.size() == 4, "two resets in a block: %d notes", (int) v.size());
+        for (size_t i = 0; i < v.size() && i < 4; ++i) CHECK (v[i].t == want[i] * 24000, "note %d at %lld", (int) i, v[i].t);
+    }
+    {   // Off, or another channel: nothing happens
+        Sim a, b, c; c.s.resetNote = 20; c.s.listenChannel = 2;
+        std::vector<Key> keys; press (keys, 30000, 30100, 20);
+        playKeys (a, {}, 96000, 512); playKeys (b, keys, 96000, 512); playKeys (c, keys, 96000, 512);
+        std::string why;
+        CHECK (same (b.r.ev, a.r.ev, why) && same (c.r.ev, a.r.ev, why), "reset note off or unheard: %s", why.c_str());
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ the note clock
+
+static std::vector<Key> clockKeys (double first, double gap, int count, int note = 48)
+{
+    std::vector<Key> v;
+    for (int i = 0; i < count; ++i)
+    {
+        const long long t = (long long) std::llround (first + gap * i);
+        press (v, t, t + (long long) (gap * 0.25), note);
+    }
+    return v;
+}
+static void asNotes (Sim& s) { s.s.tempoSource = kFromNotes; }
+
+static void testNoteClock()
+{
+    {   // Clock notes on Logic's beats: the same notes as with Logic as the clock, at any block size
+        Sim logic; logic.runBeats (16.0, 512);
+        for (int size : { 512, 1, 333, 8192, 0 })
+        {
+            Sim s; asNotes (s);
+            playKeys (s, clockKeys (0, 24000, 16), 16 * 24000, size);
+            std::string why;
+            CHECK (same (s.r.ev, logic.r.ev, why), "clock notes on every beat, block %d: %s", size, why.c_str());
+        }
+    }
+    {   // starting mid-song, the beats are numbered as the song's
+        Sim logic; logic.locate (12.0); logic.s.probability = -40; logic.s.resetEvery = 1; logic.runBeats (12.0, 512);
+        Sim s; asNotes (s); s.s.probability = -40; s.s.resetEvery = 1; s.locate (12.0);
+        playKeys (s, clockKeys (0, 24000, 12), 12 * 24000, 512);
+        std::string why;
+        CHECK (same (s.r.ev, logic.r.ev, why), "mid-song: %s", why.c_str());
+    }
+    {   // silent until the first clock note
+        Sim s; asNotes (s); playKeys (s, clockKeys (50000, 24000, 4), 150000, 512);
+        CHECK (! s.r.ev.empty() && s.r.ev[0].t == 50000, "first sound at the first clock note: %lld", s.r.ev.empty() ? -1 : s.r.ev[0].t);
+    }
+    // Other tempos than Logic's: once measured, every kick on its clock note, none missing, none doubled.
+    for (double bpm : { 60.0, 90.0, 113.0, 120.0, 137.0, 200.0, 300.0 })
+        for (int runStop = 0; runStop < 2; ++runStop)
+        {
+            const double gap = 48000.0 * 60.0 / bpm;
+            Sim s; asNotes (s); s.s.follow = runStop;
+            onlyOutput (s.s, 3, 60);                                            // clock 4: one a beat
+            playKeys (s, clockKeys (100, gap, 40), (long long) (100 + gap * 40 - 20), 480);
+            const auto v = ons (s.r.ev, 60);
+            CHECK (v.size() == 40, "%.0f BPM follow %d: %d kicks for 40 notes", bpm, runStop, (int) v.size());
+            long long worst = 0;
+            for (size_t i = 8; i < v.size() && i < 40; ++i) worst = std::max (worst, std::llabs (v[i].t - (long long) std::llround (100 + gap * (double) i)));
+            CHECK (worst <= 2, "%.0f BPM follow %d: %lld samples out", bpm, runStop, worst);
+            CHECK (std::fabs (s.e.noteClock().bpm (48000.0) - bpm) < 0.05, "tempo measured: %.2f", s.e.noteClock().bpm (48000.0));
+        }
+    {   // Smart: a change of tempo is followed smoothly, one pulse a note, and slides back into line
+        Sim s; asNotes (s); onlyOutput (s.s, 3, 60);
+        auto keys = clockKeys (0, 24000, 12);
+        auto faster = clockKeys (11 * 24000 + 19200, 19200, 24);                // 150 BPM
+        keys.insert (keys.end(), faster.begin(), faster.end());
+        const long long end = 11 * 24000 + 19200 * 24 + 19000;
+        playKeys (s, keys, end, 512);
+        const auto v = ons (s.r.ev, 60);
+        CHECK (v.size() >= 36 && v.size() <= 37, "tempo up: %d kicks for 36 notes", (int) v.size());
+        for (size_t i = 1; i < v.size(); ++i) CHECK (v[i].t - v[i - 1].t >= 9000, "no doubled beat (%lld)", v[i].t - v[i - 1].t);
+        CHECK (v.size() > 2 && std::llabs (v.back().t - faster[faster.size() - 2].t) <= 100, "back in line: kick %lld, note %lld", v.back().t, faster[faster.size() - 2].t);
+    }
+    {   // Smart: when the notes stop, the clock carries on at the last tempo
+        Sim s; asNotes (s); onlyOutput (s.s, 3, 60);
+        playKeys (s, clockKeys (0, 32000, 4), 20 * 32000 - 10, 512);
+        const auto v = ons (s.r.ev, 60);
+        CHECK (v.size() == 20, "carries on: %d kicks", (int) v.size());
+        for (size_t i = 0; i < v.size(); ++i) CHECK (std::llabs (v[i].t - (long long) i * 32000) <= 1, "kick %d at %lld", (int) i, v[i].t);
+        s.end(); CHECK (s.r.held() == 0, "balanced");
+    }
+    {   // Run/Stop: finishes the beat and stops; the next note carries on
+        Sim s; asNotes (s); s.s.follow = kFollowRunStop; onlyOutput (s.s, 3, 60); s.s.pulseWidth = 99;
+        auto keys = clockKeys (0, 24000, 4);
+        auto again = clockKeys (300000, 24000, 4);
+        keys.insert (keys.end(), again.begin(), again.end());
+        playKeys (s, keys, 200000, 512);
+        CHECK (ons (s.r.ev, 60).size() == 4 && s.r.held() == 0, "stopped after four beats: %d kicks, %d held", (int) ons (s.r.ev, 60).size(), s.r.held());
+        CHECK (! s.r.ev.empty() && s.r.ev.back().t <= 4 * 24000 + 6100, "silent soon after the last beat: %lld", s.r.ev.back().t);
+        CHECK (s.e.display().waiting.load() && ! s.e.display().running.load(), "shown as waiting");
+        playKeys (s, keys, 200000, 512);
+        const auto v = ons (s.r.ev, 60);
+        CHECK (v.size() == 8 && v[4].t == 300000 && v[7].t == 372000, "carries on with the next note: %d kicks", (int) v.size());
+        s.end(); CHECK (s.r.held() == 0 && s.r.errors == 0, "balanced");
+    }
+    {   // Run/Stop with a clock much slower than before: after two pauses it is taken as the tempo
+        Sim s; asNotes (s); s.s.follow = kFollowRunStop; onlyOutput (s.s, 3, 60);
+        auto keys = clockKeys (0, 24000, 4);
+        auto slow = clockKeys (3 * 24000 + 48000, 48000, 10);
+        keys.insert (keys.end(), slow.begin(), slow.end());
+        playKeys (s, keys, 3 * 24000 + 48000 * 11, 512);
+        CHECK (ons (s.r.ev, 60).size() == 14, "one kick a note: %d", (int) ons (s.r.ev, 60).size());
+        CHECK (std::fabs (s.e.noteClock().bpm (48000.0) - 60.0) < 0.1, "slower tempo learnt: %.2f", s.e.noteClock().bpm (48000.0));
+    }
+    {   // one clock note only: one beat, then it waits
+        Sim s; asNotes (s); onlyOutput (s.s, 2, 60);                            // eighths
+        playKeys (s, clockKeys (1000, 24000, 1), 200000, 512);
+        CHECK (ons (s.r.ev, 60).size() == 2 && s.r.held() == 0, "one note, one beat: %d eighths", (int) ons (s.r.ev, 60).size());
+    }
+    {   // doubles are ignored
+        Sim a, b; asNotes (a); asNotes (b);
+        auto keys = clockKeys (0, 24000, 8);
+        playKeys (a, keys, 8 * 24000, 512);
+        std::vector<Key> doubled = keys;
+        for (int i = 0; i < 8; ++i) press (doubled, i * 24000 + 700, i * 24000 + 900, 48, 2);
+        inOrder (doubled);
+        playKeys (b, doubled, 8 * 24000, 512);
+        std::string why;
+        CHECK (same (b.r.ev, a.r.ev, why), "a second note soon after is ignored: %s", why.c_str());
+    }
+    {   // With Logic: only while Logic plays. Free: also while it is stopped.
+        Sim s; asNotes (s); s.stop(); playKeys (s, clockKeys (0, 24000, 6), 6 * 24000, 512);
+        CHECK (s.r.ev.empty() && ! s.e.display().waiting.load(), "With Logic, stopped: silent");
+        Sim f; asNotes (f); f.s.run = kFree; f.stop(); onlyOutput (f.s, 3, 60);
+        playKeys (f, clockKeys (0, 24000, 6), 6 * 24000 - 10, 512);
+        CHECK (ons (f.r.ev, 60).size() == 6, "Free, stopped: %d kicks", (int) ons (f.r.ev, 60).size());
+        f.s.run = kWithLogic; f.block (512); CHECK (f.r.held() == 0 && f.r.errors == 0, "With Logic again: silent");
+        Sim t; asNotes (t); playKeys (t, clockKeys (0, 24000, 4), 80000, 512); t.stop(); t.r.ev.clear(); t.block (512); t.runSamples (96000, 512);
+        CHECK (t.r.held() == 0, "With Logic: Logic stops, the free-wheeling clock stops too");
+        for (auto& e : t.r.ev) CHECK (! e.on, "nothing new after the stop");
+    }
+    // A cycle in Logic with a clock note on every beat, however the host rounds it: every lap alike.
+    for (int style = 0; style < 2; ++style)
+        for (int early = 0; early <= 1; ++early)
+            for (int size : { 480, 511, 4096 })
+            {
+                Sim straight; straight.locate (4.0); straight.runBeats (4.0, 512);
+                Sim s; asNotes (s); s.looping = true; s.cycleStyle = style; s.loopStart = 4.0; s.loopEnd = 8.0; s.locate (4.0);
+                auto keys = clockKeys (0, 24000, 16);
+                if (early) for (auto& k : keys) if (k.down && k.t > 0 && style == 1) k.t -= 1;
+                playKeys (s, keys, 12 * 24000, size);
+                for (int lap = 0; lap < 3; ++lap)
+                    for (int note : { 36, 38, 42 })
+                    {
+                        std::vector<long long> want, got;
+                        for (auto& e : straight.r.ev) if (e.on && e.note == note) want.push_back (e.t + lap * 96000);
+                        for (auto& e : s.r.ev) if (e.on && e.note == note && e.t >= lap * 96000 - 2 && e.t < (lap + 1) * 96000 - 2) got.push_back (e.t);
+                        bool ok = got.size() == want.size();
+                        for (size_t i = 0; ok && i < got.size(); ++i) ok = std::llabs (got[i] - want[i]) <= 2;
+                        CHECK (ok, "note clock in a cycle (style %d, early %d, block %d) lap %d note %d: %d against %d", style, early, size, lap, note, (int) got.size(), (int) want.size());
+                    }
+                s.end(); CHECK (s.r.held() == 0 && s.r.errors == 0 && s.r.orderErrors == 0, "cycle balanced (%d held, %lld errors)", s.r.held(), s.r.errors);
+            }
+    // Uneven clock notes, both Follow ways: block size makes no difference, and nothing is left sounding.
+    for (int round = 0; round < 30; ++round)
+    {
+        std::mt19937 rng (900u + (unsigned) round);
+        Settings st; randomSettings (st, rng, false);
+        st.tempoSource = kFromNotes; st.follow = round % 2; st.run = round % 4 < 2 ? kFree : kWithLogic;
+        if (round % 3 == 0) st.input[kInOrB] = kSrcAnyNote;
+        for (auto& o : st.out) o.on = true;
+        std::vector<Key> keys;
+        long long t = (long long) (rng() % 5000);
+        double gap = 6000.0 + (double) (rng() % 40000);
+        while (t < 400000)
+        {
+            press (keys, t, t + 500, 48);
+            if (rng() % 8 == 0) gap = 6000.0 + (double) (rng() % 40000);
+            long long step = (long long) (gap * (0.97 + (double) (rng() % 60) / 1000.0));
+            if (rng() % 12 == 0) step *= 3 + (long long) (rng() % 4);
+            if (rng() % 15 == 0) press (keys, t + 600, t + 900, 38);
+            t += step;
+        }
+        inOrder (keys);
+        std::vector<Ev> first;
+        for (int size : { 512, 1, 97, 8192, 0 })
+        {
+            Sim s; s.s = st; playKeys (s, keys, 480000, size, (unsigned) round); s.s.run = kWithLogic; s.end();
+            CHECK (s.r.held() == 0 && s.e.soundingCount() == 0 && s.r.errors == 0 && s.r.orderErrors == 0, "note clock round %d block %d: %d held, %lld errors, %lld order", round, size, s.r.held(), s.r.errors, s.r.orderErrors);
+            std::vector<Ev> v = s.r.ev;
+            while (! v.empty() && v.back().t >= 480000) v.pop_back();
+            std::stable_sort (v.begin(), v.end(), [] (const Ev& a, const Ev& b) { return a.t != b.t ? a.t < b.t : a.on != b.on ? b.on : a.note != b.note ? a.note < b.note : a.ch < b.ch; });
+            std::string why;
+            if (size == 512) first = v;
+            else CHECK (same (v, first, why), "note clock round %d: block %d differs: %s", round, size, why.c_str());
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ stuck notes, with keys
+
+static void testStuckKeys()
+{
+    auto holding = [] (Sim& s) {      // a held key sounding through AND on channel 2, and the drum pattern
+        s.s.input[kInOrB] = kSrcNoteB;
+        s.s.out[kNumClocks + kOr] = { true, 70, 2, 100, kLenGate };
+        s.s.input[kInOrA] = kSrcEmpty;
+        std::vector<Key> keys { { 100, 1, 38, true } };
+        playKeys (s, keys, 30000, 256);
+        CHECK (s.r.sounding[2][70] == 1, "the held key sounds");
+    };
+    auto letGo = [] (Sim& s) { std::vector<Key> k { { s.now + 10, 1, 38, false } }; playKeys (s, k, 1000, 256); };
+    {   Sim s; holding (s); letGo (s); CHECK (s.r.sounding[2][70] == 0, "released: ends"); s.end(); CHECK (s.r.held() == 0 && s.r.errors == 0, "balanced"); }
+    {   Sim s; holding (s); s.stop(); s.block (256); CHECK (s.r.held() == 0, "Logic stops with the key held: ends");
+        s.runSamples (48000, 512); CHECK (s.r.held() == 0, "and stays ended");
+        letGo (s); CHECK (s.r.held() == 0 && s.r.errors == 0, "release while stopped"); }
+    {   Sim s; holding (s); s.stop(); s.block (256); letGo (s); s.start(); s.r.ev.clear(); s.runBeats (4.0, 512);
+        CHECK (of (s.r.ev, 70).empty(), "a key released while stopped is not still held"); }
+    {   Sim s; s.stop(); s.s.input[kInAndA] = kSrcNoteA; s.s.input[kInAndB] = kSrcClock2; onlyOutput (s.s, kNumClocks + kAnd, 60);
+        std::vector<Key> k { { 100, 1, 36, true } }; playKeys (s, k, 4000, 256);
+        CHECK (s.r.ev.empty(), "stopped: keys make nothing");
+        s.start(); s.runBeats (1.0, 512); CHECK (ons (s.r.ev, 60).size() == 4, "a key already down when Logic starts counts: %d", (int) ons (s.r.ev, 60).size()); s.end(); CHECK (s.r.held() == 0, "balanced"); }
+    {   Sim s; holding (s); s.r.blockStart = s.now; s.r.blockSize = 1; s.r.lastOffset = 0; s.e.stop (0, s.r);
+        CHECK (s.r.held() == 0 && s.e.soundingCount() == 0, "bypass with a key held: ended");
+        s.r.ev.clear(); s.runBeats (4.0, 256); CHECK (of (s.r.ev, 70).empty(), "and the key is forgotten"); s.end(); CHECK (s.r.held() == 0 && s.r.errors == 0, "balanced"); }
+    {   Sim s; holding (s); InputEvent e { 50, 1 }; s.block (256, &e, 1);
+        CHECK (s.r.sounding[2][70] == 0, "All Notes Off on the key's channel: the gate falls, its note ends");
+        s.end(); CHECK (s.r.held() == 0 && s.r.errors == 0, "balanced"); }
+    {   // All Notes Off lets the keys go without making a NOT start a note
+        Sim s; onlyOutput (s.s, kNumClocks + kNot, 60); s.s.input[kInNot] = kSrcNoteA;
+        std::vector<Key> k { { 100, 1, 36, true } }; playKeys (s, k, 3000, 256); s.r.ev.clear();
+        InputEvent e { 50, 1 }; s.block (256, &e, 1);
+        CHECK (s.r.ev.empty(), "All Notes Off starts nothing (%d events)", (int) s.r.ev.size()); }
+    for (int what = 0; what < 4; ++what)
+    {   // changing what is listened to while a key is held
+        Sim s; holding (s);
+        if (what == 0) s.s.listenChannel = 5;
+        if (what == 1) s.s.noteIn[1] = 90;
+        if (what == 2) s.s.input[kInOrB] = kSrcEmpty;
+        if (what == 3) s.s.out[kNumClocks + kOr].on = false;
+        s.block (256); CHECK (s.r.sounding[2][70] == 0, "change %d with a key held: ends", what);
+        letGo (s); s.end(); CHECK (s.r.held() == 0 && s.r.errors == 0, "balanced");
+    }
+    {   Sim s; holding (s); s.locate (40.1); s.block (256); letGo (s); s.end(); CHECK (s.r.held() == 0 && s.r.errors == 0, "relocate with a key held"); }
+    {   Sim s; holding (s); s.s.tempoSource = kFromNotes; s.block (256); CHECK (s.r.held() == 0, "switching to the note clock ends all");
+        letGo (s); s.s.tempoSource = kFromLogic; s.runBeats (2.0, 512); s.end(); CHECK (s.r.held() == 0 && s.r.errors == 0, "balanced"); }
+    {   // loading presets while things sound
+        Sim s; holding (s);
+        for (int i = 0; i < 40; ++i) { s.s = applyPreset (i % kNumPresets, s.s); s.runSamples (3000, 256); }
+        s.end(); CHECK (s.r.held() == 0 && s.r.errors == 0, "presets while playing: %d held", s.r.held());
+    }
+    // everything at random, with keys, clock notes and reset notes
+    long long blocks = 0, notes = 0, errs = 0, left = 0;
+    for (int seed = 0; seed < 60; ++seed)
+    {
+        std::mt19937 rng (7000u + (unsigned) seed);
+        Sim s (seed % 2 ? 44100.0 : 96000.0); s.r.keep = false;
+        for (int i = 0; i < 3000; ++i)
+        {
+            if (rng() % 8 == 0) randomSettings (s.s, rng, true);
+            if (rng() % 12 == 0) for (int k = 0; k < kNumInputs; ++k) if (rng() % 2) s.s.input[k] = kSrcNoteA + (int) (rng() % 5);
+            if (rng() % 40 == 0) s.s.tempoSource = (int) (rng() % 3);
+            if (rng() % 30 == 0) s.s.run = (int) (rng() % 2);
+            if (rng() % 30 == 0) s.s.follow = (int) (rng() % 2);
+            if (rng() % 50 == 0) s.s.listenChannel = (int) (rng() % 3);
+            if (rng() % 50 == 0) s.s.resetNote = rng() % 2 ? -1 : 36 + (int) (rng() % 4);
+            if (rng() % 50 == 0) s.s.clockNote = 36 + (int) (rng() % 4);
+            if (rng() % 50 == 0) s.s.noteIn[rng() % 4] = 36 + (int) (rng() % 8);
+            if (rng() % 25 == 0) s.s.resetCount++;
+            if (rng() % 30 == 0) { if (s.playing) s.stop(); else s.start(); }
+            if (rng() % 60 == 0) s.locate ((double) (rng() % 4000) / 10.0 - 4.0);
+            if (rng() % 40 == 0) s.tempo (20.0 + (double) (rng() % 9000) / 10.0);
+            if (rng() % 60 == 0) { s.looping = ! s.looping; s.cycleStyle = (int) (rng() % 2); s.loopStart = (double) (rng() % 16); s.loopEnd = s.loopStart + 0.05 + (double) (rng() % 80) / 10.0; }
+            if (rng() % 90 == 0) { s.r.blockStart = s.now; s.r.blockSize = 1; s.r.lastOffset = 0; s.e.stop (0, s.r); }
+            const int pick = (int) (rng() % 20);
+            const int n = pick == 0 ? 0 : pick == 1 ? 1 : pick == 2 ? 8192 : 1 + (int) (rng() % 1500);
+            std::vector<InputEvent> in;
+            if (rng() % 2 == 0)
+            {
+                int at = 0;
+                for (int k = (int) (rng() % (rng() % 20 == 0 ? 120u : 6u)); k > 0; --k)
+                {
+                    if (n > 0) at = std::min (n - 1, at + (rng() % 3 == 0 ? 0 : (int) (rng() % (unsigned) std::max (1, n / 3))));
+                    if (rng() % 8 == 0) at = std::max (at, n - 1);
+                    InputEvent e; e.offset = at;
+                    if (rng() % 25 == 0) e.allOffChannel = 1 + (int) (rng() % 3);
+                    else { e.noteChannel = 1 + (int) (rng() % 2); e.note = 36 + (int) (rng() % 8); e.down = rng() % 2 != 0; }
+                    in.push_back (e);
+                }
+            }
+            s.block (n, in.data(), (int) in.size());
+            ++blocks;
+        }
+        s.s.run = kWithLogic; s.end();
+        CHECK (s.r.held() == 0 && s.e.soundingCount() == 0, "key seed %d: %d notes left", seed, s.r.held());
+        CHECK (s.r.orderErrors == 0, "key seed %d: %lld order errors", seed, s.r.orderErrors);
+        notes += s.r.ons; errs += s.r.errors; left += s.r.held();
+    }
+    CHECK (errs == 0, "key fuzz: %lld note errors", errs);
+    CHECK (notes > 50000, "key fuzz made notes: %lld", notes);
+    std::printf ("incoming notes: stuck-note fuzz with keys %lld blocks, %lld notes, %lld errors, %lld left sounding\n", blocks, notes, errs, left);
+}
+
+// ------------------------------------------------------------------------------------------------ factory presets
+
+static void testPresets()
+{
+    CHECK (kNumPresets == 5 && std::string (presetName (kBackbeat)) == "Backbeat (start here)" && std::string (presetName (kPulseSyncing)) == "Pulse Syncing"
+           && std::string (presetName (kPulseMixing)) == "Pulse Mixing" && std::string (presetName (kRhythmicVariations)) == "Rhythmic Variations"
+           && std::string (presetName (kKeysAgainstClock)) == "Keys against the clock", "the five presets");
+    // never the tempo source, tempo, Run or how MIDI is heard
+    std::mt19937 rng (77);
+    for (int i = 0; i < 200; ++i)
+    {
+        Settings s; randomSettings (s, rng, false);
+        s.tempoSource = (int) (rng() % 3); s.tempo = 77.7; s.run = (int) (rng() % 2); s.listenChannel = (int) (rng() % 17);
+        for (int& n : s.noteIn) n = (int) (rng() % 128);
+        s.clockNote = (int) (rng() % 128); s.resetNote = (int) (rng() % 129) - 1; s.follow = (int) (rng() % 2); s.passOn = (int) (rng() % 3);
+        s.resetCount = 5; s.tapCount = 6;
+        const int p = i % kNumPresets;
+        const Settings a = applyPreset (p, s);
+        CHECK (a.tempoSource == s.tempoSource && a.tempo == s.tempo && a.run == s.run && a.listenChannel == s.listenChannel && a.clockNote == s.clockNote
+               && a.resetNote == s.resetNote && a.follow == s.follow && a.noteIn[0] == s.noteIn[0] && a.noteIn[3] == s.noteIn[3] && a.resetCount == 5 && a.tapCount == 6,
+               "preset %d keeps tempo and MIDI set-up", p);
+        CHECK (matchesPreset (p, a), "preset %d matches itself", p);
+        for (int q = 0; q < kNumPresets; ++q) if (q != p) CHECK (! matchesPreset (q, a), "preset %d is not preset %d", p, q);
+        const Wiring w = resolve (a.input);
+        for (int k = 0; k < kNumInputs; ++k) CHECK (! w.loop[k], "preset %d has no loop", p);
+    }
+    CHECK (matchesPreset (kBackbeat, Settings {}), "first load is Backbeat");
+    auto play = [] (int p, const std::vector<Key>& keys) { Sim s; s.s = applyPreset (p, s.s); playKeys (s, keys, 24 * 24000, 512); s.end();
+                                                           CHECK (s.r.held() == 0 && s.r.errors == 0, "preset %d balanced", p); return s.r.ev; };
+    auto times = [] (const std::vector<Ev>& v, int note) { std::vector<long long> t; for (auto& e : v) if (e.on && e.note == note) t.push_back (e.t); return t; };
+    {   // Pulse Syncing: hats only in the beat where the half-note clock is high, some sixteenths missing (the coin)
+        const auto v = play (kPulseSyncing, {});
+        const auto kick = times (v, 36), hat = times (v, 42);
+        CHECK (kick.size() == 12, "kick every half note: %d", (int) kick.size());
+        CHECK (hat.size() > 12 && hat.size() < 40, "random hats: %d of 48 possible", (int) hat.size());
+        for (long long t : hat) CHECK (t % 48000 < 24000 && t % 6000 == 0, "hat inside the steady clock's gate: %lld", t);
+    }
+    {   // Pulse Mixing: the OR plays both clocks' pulses
+        const auto v = play (kPulseMixing, {});
+        const auto kick = times (v, 36), clap = times (v, 39), sum = times (v, 42);
+        std::set<long long> both (kick.begin(), kick.end()); both.insert (clap.begin(), clap.end());
+        CHECK (kick.size() == 12 && clap.size() == 8, "2 against 3: %d and %d", (int) kick.size(), (int) clap.size());
+        CHECK (std::vector<long long> (both.begin(), both.end()) == sum, "the OR is the sum: %d of %d", (int) sum.size(), (int) both.size());
+    }
+    {   // Rhythmic Variations: all seven gates play
+        const auto v = play (kRhythmicVariations, {});
+        for (int note : { 36, 37, 44, 42, 45, 38, 46, 43 }) CHECK (! times (v, note).empty(), "note %d plays", note);
+    }
+    {   // Keys against the clock: no hats and the snare on 2 and 4; hold a key: hats, and the snare moves to 1 and 3
+        const auto quiet = play (kKeysAgainstClock, {});
+        CHECK (times (quiet, 42).empty(), "no key, no hats");
+        for (long long t : times (quiet, 38)) CHECK (t % 48000 == 24000, "snare on 2 and 4: %lld", t);
+        std::vector<Key> keys; press (keys, 4 * 24000 + 10, 12 * 24000 + 10, 64);
+        const auto v = play (kKeysAgainstClock, keys);
+        const auto hat = times (v, 42);
+        CHECK (hat.size() >= 32 && hat.front() >= 96000 && hat.back() <= 12 * 24000 + 10, "hats while held: %d", (int) hat.size());
+        for (long long t : times (v, 38)) if (t > 96010 && t < 288000) CHECK (t % 48000 == 0, "held: snare on 1 and 3: %lld", t);
+        const Settings k = applyPreset (kKeysAgainstClock, Settings {});
+        CHECK (! passesOn (k, resolve (k.input), 1, 64), "the keys do not reach the drums");
+    }
+}
+
 // ------------------------------------------------------------------------------------------------ limits
 
 static void testLimits()
@@ -976,6 +1566,12 @@ int main()
     testInternal();
     testTap();
     testStuck();
+    testNoteRules();
+    testNoteGates();
+    testResetNote();
+    testNoteClock();
+    testStuckKeys();
+    testPresets();
     testLimits();
     std::printf ("engine tests: %lld checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;

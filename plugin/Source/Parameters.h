@@ -1,8 +1,7 @@
 // Every control of zeitlogik, as Logic sees it: 125 of them.
 //
 // IMPORTANT: these ids, their order, ranges and menu lists were fixed in the first build (0.1.0) and must never
-// change. Saved projects and automation refer to them. The controls for milestone 2 are already here (stored, and
-// shown dimmed on the panel) so nothing has to be added in between.
+// change. Saved projects and automation refer to them.
 // If something must be added one day, add it at the END with ParameterID version 2.
 
 #pragma once
@@ -12,7 +11,7 @@
 
 namespace ZlParams
 {
-    inline constexpr const char* tempoSource = "tempoSource";     // Logic / Internal / Notes (milestone 2)
+    inline constexpr const char* tempoSource = "tempoSource";     // Logic / Internal / Notes
     inline constexpr const char* tempo       = "tempo";
     inline constexpr const char* run         = "run";             // With Logic / Free
     inline constexpr const char* tap         = "tap";
@@ -33,7 +32,7 @@ namespace ZlParams
 
     extern const char* const inputIds[zl::kNumInputs];            // inAndA .. inNot
 
-    // MIDI in (milestone 2)
+    // MIDI in
     inline constexpr const char* listenChannel = "listenChannel";
     extern const char* const noteInIds[4];                        // noteA .. noteD
     inline constexpr const char* clockNote     = "clockNote";
@@ -64,5 +63,6 @@ namespace ZlParams
         std::atomic<float>* clock[zl::kNumClocks][kNumClockParts] {};
         std::atomic<float>* gate[zl::kNumGates][kNumGateParts] {};
         std::atomic<float>* input[zl::kNumInputs] {};
+        std::atomic<float>* midiIn[9] {};
     };
 }

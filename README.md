@@ -4,8 +4,8 @@ An original AU MIDI effect for Logic Pro: a clock generator with seven related o
 every output playing MIDI notes. Inspired by the Instruō glōc and eãs Eurorack modules. It is not a copy, contains no Instruō
 code or artwork, and is not affiliated with Instruō. Their manuals were used only to understand what the controls do.
 
-Status: **version 0.1.0 (milestone 1 of 2) is finished: tested in Logic on both Macs on 2026-12-05.** Milestone 2 (incoming
-MIDI notes and factory presets) has not been started; its controls are on the panel, dimmed.
+Status: **version 0.2.0 (milestone 2 of 2: incoming MIDI notes and factory presets) is built and waiting for its Logic test.**
+Version 0.1.0 (milestone 1) is finished: tested in Logic on both Macs on 2026-12-05.
 
 Milestone 1 test result (Bryn, M4 Mac mini with macOS Tahoe and Logic 11.2.2, and Intel Mac with macOS 12.7.8 and Logic
 10.7.8): tested on both Macs, and each step worked as described on both. The test list covered install, the first-load drum
@@ -63,8 +63,8 @@ One clock becomes seven related outputs. **Spread** has nine positions (from the
 
 ## The logic section
 
-AND and NAND, OR and NOR, XOR and XNOR, and NOT. Each of the seven inputs has a menu: Normal, Empty, any clock output or any gate
-output (incoming notes arrive in milestone 2). The gold lines show what is really connected.
+AND and NAND, OR and NOR, XOR and XNOR, and NOT. Each of the seven inputs has a menu: Normal, Empty, any clock output, any gate
+output, or an incoming note (Note A to D, Any Note). The gold lines show what is really connected between clocks and gates.
 
 - **Normals** (the eãs module's internal wiring): AND A also feeds AND B; NAND feeds OR A; NOR feeds XOR B; XOR feeds NOT. So one
   source patched into AND A flows down the whole chain. AND A, OR B and XOR A have no normal: nothing patched means low.
@@ -77,16 +77,54 @@ output (incoming notes arrive in milestone 2). The gold lines show what is reall
 
 Each of the fourteen outputs has its own **on/off, note, channel, velocity and length** (Gate, 10 ms, 1/64, 1/32, 1/16, 1/8 or
 1/4). A clock pulse that starts, or a gate that goes from low to high, starts a note; a gate that stays high does not repeat.
-Note names follow Logic (C3 = middle C). Everything that comes into the plugin passes on unchanged.
+Note names follow Logic (C3 = middle C). Everything that comes into the plugin passes on unchanged, except the notes **Pass
+On** holds back (below).
 
 zeitlogik plays the instrument on its own track. Controls can be mapped to hardware with Logic's automation or Smart Controls; no
 Scripter is needed.
+
+## Incoming MIDI notes
+
+Play or sequence notes on the zeitlogik track and they can open the gates, be the clock, or reset it.
+
+- **Gate sources.** **Note A, B, C, D** (default C1, D1, E1, F1) are high while that key is held. **Any Note** is high while any
+  key is held, apart from the Clock Note (when notes are the clock) and the Reset Note (when one is set).
+- **Listen on**: All channels (default) or one.
+- A key acts at its own sample. A key that lands one sample ahead of a clock edge is treated as landing on it, so there are no
+  slivers of notes. Keys make notes only while the clock is running; a key already down when it starts counts.
+- **Tempo From: Notes.** One **Clock Note** (default C2) is one beat. Nothing plays until the first one ("WAITING"). **Run: With
+  Logic** (default) plays only while Logic plays; **Free** also while it is stopped. While Logic plays, the first beat takes the
+  song's beat number. Until two notes have set the tempo, Logic's tempo is the guess and the clock waits at the end of that first
+  beat. Notes 0.1 to 3 seconds apart are measured (600 to 20 BPM); closer ones are ignored.
+- **Follow: Smart** (default) averages steady notes, slides to a new tempo over about a beat and carries on if the notes stop.
+  **Run/Stop** takes each note's tempo at once, and when the next note does not come it finishes the beat and stops; the next note
+  carries on. A start, jump or cycle in Logic waits for the next Clock Note.
+- **Reset Note** (default Off) does what the Reset button does: the clocks start again on the next beat (or on that beat, if the
+  note is on it).
+- **Pass On**: **Unused** (default) holds back the notes zeitlogik uses (patched note sources, the Clock Note, the Reset Note), so
+  they do not also play the instrument; **All** passes everything; **None** holds back every note. Only note-ons and note-offs are
+  ever held back, and a note whose note-on got through always gets its note-off.
+- Menus that do nothing at the moment are faded.
+
+## Factory presets
+
+Chosen in the **Presets** box. A preset sets Spread, Probability, Pulse width, Pattern, Reset every, Mode, the locks, the logic
+patching, the fourteen outputs and Pass On. It never changes where the tempo comes from, the tempo, Run, Listen on, Note A to D,
+Clock Note, Reset Note or Follow. The box names the preset the settings still match, otherwise it says "Choose a preset".
+
+| Preset | What it is |
+|---|---|
+| Backbeat (start here) | The first-load pattern: kick, eighth hats, snare on 2 and 4. |
+| Pulse Syncing | eãs manual patch: a steady clock into AND A, a faster random one (sixteenths locked to a coin toss) into AND B. Kick in half notes; random hats only while the steady clock is high. |
+| Pulse Mixing | eãs manual patch: two different pulses into OR A and OR B. Half notes (kick) against dotted half notes (clap); the OR plays both as hats. |
+| Rhythmic Variations | eãs manual patch: three clocks into AND A, OR B and XOR A, the normals doing the rest, all seven gate outputs playing. |
+| Keys against the clock | Hold any key: sixteenth hats come in and the snare moves from beats 2 and 4 to 1 and 3. |
 
 ## No stuck notes
 
 - Every note-off comes from a record of the note actually sent.
 - Stop, a jump to another place, each trip round a cycle, bypass, Logic resetting the plugin and an incoming All Notes Off / All
-  Sound Off end the notes.
+  Sound Off end the notes. Bypass and reset also forget which keys are down.
 - Changing an output's note, channel or on/off while it is sounding ends the old note at once.
 - Two outputs on the same note and channel: a new hit retriggers it, and the last output holding it ends it.
 - Once the plugin is removed, Logic no longer runs it, so it can send nothing more; in the milestone 1 test nothing was left
@@ -99,7 +137,8 @@ Scripter is needed.
   notes as playing through.
 - No output starts more than one note every 5 ms; no note is shorter than 1 ms. At 120 BPM and the widest Spread the seven clocks
   send about 59 notes a second between them; the busiest case the tests found is under 1,000 notes a second.
-- Only note messages are made. The engine uses a tiny fraction of one percent of real time.
+- zeitlogik itself makes only note messages. The engine uses a tiny fraction of one percent of real time.
+- With Tempo From: Notes the clock follows what arrives, so it is only as steady as the notes are.
 - The panel redraws only what changed, at most 30 times a second, and nothing while its window is closed.
 
 ## The panel
@@ -111,8 +150,8 @@ saved with the project.
 
 ## The controls (fixed from 0.1.0)
 
-125 controls, covering both milestones. Ids, order, ranges and menus never change; anything new is added at the end.
-`check/golden/` holds the list as shipped by 0.1.0 and a project saved by it; every build checks both.
+125 controls, covering both milestones (0.2.0 added none). Ids, order, ranges and menus never change; anything new is added at the end.
+`check/golden/` holds the list as shipped by each version and a project saved by each; every build checks them all.
 
 | # | Controls | Count |
 |---|---|---|
@@ -120,7 +159,7 @@ saved with the project.
 | 12-74 | Clock 1-7: On, Note, Channel, Velocity, Length, Lock, Lock Spread, Lock Probability, Lock Pattern | 63 |
 | 75-81 | Inputs: AND A, AND B, OR A, OR B, XOR A, XOR B, NOT In | 7 |
 | 82-116 | AND, NAND, OR, NOR, XOR, XNOR, NOT: On, Note, Channel, Velocity, Length | 35 |
-| 117-125 | MIDI in (milestone 2): Listen Channel, Note A-D, Clock Note, Reset Note, Follow, Pass On | 9 |
+| 117-125 | MIDI in: Listen Channel, Note A-D, Clock Note, Reset Note, Follow, Pass On | 9 |
 
 ## Where this differs from the hardware, and what was assumed
 
@@ -134,11 +173,6 @@ saved with the project.
 - eãs manual, page 7, says XOR passes voltage to both the XOR and XNOR outputs; its truth table (XNOR is the inverse) is right
   and is what zeitlogik does.
 
-## Milestone 2 (not built yet)
-
-Incoming MIDI notes as gate, clock and reset sources (Note A to D, Any Note, Clock Note, Reset Note, Follow, Pass On) and factory
-presets taken from the eãs manual's patch ideas.
-
 ## Later (not planned; only built if asked)
 
 - The eãs manual's audio-rate tricks (ring modulation, 1-bit tones): a MIDI effect cannot do them; possibly a separate audio
@@ -148,9 +182,9 @@ presets taken from the eãs manual's patch ideas.
 
 | Folder | What it is |
 |---|---|
-| `engine/` | The engine. Plain C++, no plugin code: the Spread table, probability, the logic gates and normals, timing, and the note handling. Reusable for later plugins. |
+| `engine/` | The engine. Plain C++, no plugin code: the Spread table, probability, the logic gates and normals, timing, incoming keys, the note clock, the presets and the note handling. Reusable for later plugins. |
 | `plugin/` | The plugin wrapper: what Logic sees (an AU MIDI effect), the list of controls (`Parameters`), and the panel (`PluginEditor`, `Controls`, `Style`). |
-| `check/` | `ZeitlogikCheck`: a console program that tests the plugin layer without a host; `golden/` holds the control list and a saved state of 0.1.0. |
+| `check/` | `ZeitlogikCheck`: a console program that tests the plugin layer without a host; `golden/` holds the control list and a saved state of each version. |
 | `tools/install/` | The same installer as the other particledots plugins (unchanged). |
 | `.github/workflows/` | The automatic build. |
 
@@ -163,7 +197,8 @@ presets taken from the eãs manual's patch ideas.
   title's position are this plugin's own).
 - From **Fractal Garden**: following Logic's song position, spotting jumps and cycles, and the count-in.
 - New: the clock engine, probability and locks, the logic section, the keeper of sounding notes, the panel layout and its live
-  connection lines.
+  connection lines; in 0.2.0 the incoming-key handling, the note clock, Pass On and the presets. Nothing was copied from the other
+  MIDI effects for 0.2.0.
 - Unlike Continuo's workflow, here Apple's `auval` and `pluginval` fail the build if they do not pass.
 
 ## Checks run on every push
@@ -172,8 +207,12 @@ presets taken from the eãs manual's patch ideas.
   proportions; mask counts, repetition and nesting; Pattern repeatability; pulse width; Reset and Reset every; locks in all three
   modes; every truth table and normal; one source down the chain; every gate-to-gate wiring (over three million) settles with no
   loop; block sizes 1 to 8192 at 44.1 to 96 kHz give identical notes sample for sample; starting mid-song, cycles and count-in;
-  tempo changes; three hours with no drift; stuck-note checks for every case above and a random fuzz of 180,000 blocks.
-- **Plugin-layer check** (`ZeitlogikCheck`): the golden control list and saved state; MIDI-effect flags; every control's text
+  tempo changes; three hours with no drift; stuck-note checks for every case above and a random fuzz of 180,000 blocks;
+  note sources, Listen Channel, keys on and beside clock edges at any block size; the note clock (steady, changing, stopping,
+  both Follow ways, cycles); Reset Note; Pass On; each preset's behaviour; stuck notes with keys held, released, stopped and
+  bypassed, and a second random fuzz of 180,000 blocks with keys.
+- **Plugin-layer check** (`ZeitlogikCheck`): the golden control lists and saved states; incoming notes and Pass On through the
+  real plugin; loading presets; MIDI-effect flags; every control's text
   reads back; the first-load drum pattern note by note; pass-through; stop, relocate, cycle, tempo changes, bypass, reset, All
   Notes Off, changes while sounding; Internal tempo, Run, Tap, Reset, locks; a stuck-note fuzz through the real plugin; the panel:
   title inside its ornaments at five zooms, every text fits and none touches another, no controls overlap, stored artwork used,

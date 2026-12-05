@@ -6,6 +6,7 @@ add_library(zeitlogik_engine STATIC
     src/Clock.cpp
     src/Logic.cpp
     src/Engine.cpp
+    src/Presets.cpp
 )
 
 target_include_directories(zeitlogik_engine PUBLIC include)

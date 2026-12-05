@@ -99,7 +99,10 @@ private:
     ZlLockPill* lockPill[zl::kNumClocks] {};
     std::vector<juce::Component*> outputParts[zl::kNumOutputs];     // dimmed when the output's MIDI is off
     std::vector<juce::Component*> internalParts;                    // dimmed unless the tempo is the plugin's own
+    std::vector<juce::Component*> runParts;                         // dimmed when Logic is the clock
     juce::Component* tapButton = nullptr;
+    ZlMenu* midiMenu[9] {};
+    ZlMenu* presetMenu = nullptr;
     ZlStepper* stepper = nullptr;
     juce::Component* newButton = nullptr;
     juce::Component* unlockButton = nullptr;

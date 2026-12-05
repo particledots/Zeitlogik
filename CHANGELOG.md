@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0 — milestone 2 (not yet tested in Logic)
+
+- Incoming MIDI notes as gate sources (Note A to D, Any Note), as the clock (Tempo From: Notes, one Clock Note per beat, Follow:
+  Smart or Run/Stop) and as Reset (Reset Note), with Listen on and Pass On (All / Unused / None).
+- Factory presets: Backbeat, Pulse Syncing, Pulse Mixing, Rhythmic Variations (the last three after the eãs manual's patch ideas)
+  and Keys against the clock. Presets never change the tempo source, tempo, Run or how MIDI is heard.
+- The MIDI In and Presets sections work; the panel is otherwise unchanged. The control list is unchanged (125), and projects saved
+  by 0.1.0 open as they were: with no note source patched, everything coming in still passes on.
+- Checks: engine tests and plugin-layer checks for all of the above, including stuck notes with incoming notes held, released,
+  stopped and bypassed.
+
 ## 0.1.0 — milestone 1 (built and tested in Logic 2026-12-05)
 
 - Logic test result (Bryn, M4 Mac mini with Logic 11.2.2 and Intel Mac with macOS 12.7.8 and Logic 10.7.8): each step worked as

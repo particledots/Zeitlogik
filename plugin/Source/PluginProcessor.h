@@ -5,6 +5,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <zl/Engine.h>
+#include <zl/Presets.h>
 #include <zl/TapTempo.h>
 #include "Parameters.h"
 
@@ -62,6 +63,7 @@ public:
     void toggleLock (int clock);
     void unlockAll();
     void stepPattern (int by);                                    // the Pattern number, wrapping 999 -> 1
+    void loadPreset (int preset);                                 // a factory preset (zl/Presets.h)
 
     // For the check program: the clock the Tap button is timed by (milliseconds), and applying a tapped tempo now.
     std::function<double()> tapClock;
@@ -73,7 +75,8 @@ private:
     ZlParams::Reader reader;
     zl::Engine engine;                       // used by the audio thread only (the window reads its display)
     juce::MidiBuffer out;
-    std::array<zl::InputEvent, 128> events {};
+    std::array<zl::InputEvent, 2048> events {};
+    zl::PassRecord passed;                   // audio thread: which note-offs may pass on
 
     std::atomic<bool> pendingStop { false };
     std::atomic<std::uint32_t> resetCount { 0 }, tapCount { 0 };

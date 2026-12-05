@@ -30,7 +30,7 @@ jobs:
             grep -E "error|FAIL|engine tests:" engine-test.log | head -15 | while IFS= read -r line; do echo "::error::ENGINE-TEST: $line"; done
             exit 1
           fi
-          grep -hE "engine tests:|stuck-note fuzz|logic:|block sizes:|drift|limits:" engine-test.log | head -n 9 | sed 's/^[0-9]*: //' \
+          grep -hE "engine tests:|stuck-note fuzz|incoming notes:|logic:|block sizes:|drift|limits:" engine-test.log | head -n 9 | sed 's/^[0-9]*: //' \
             | while IFS= read -r line; do echo "::notice::ENGINE-TEST: $line"; done
 
   plugin-check:
@@ -230,7 +230,7 @@ jobs:
           1. Make a Software Instrument track with a drum instrument (for example Drum Kit Designer).
           2. In its channel strip, click an empty MIDI FX slot (above the instrument) and choose
              Audio Units > particledots > zeitlogik.
-          3. Press Play. You should hear kick, hi-hat and snare.
+          3. Press Play. You should hear kick, hi-hat and snare. The Presets box at the bottom right has more patterns.
 
           If zeitlogik is not in the list: Logic > Settings > Plug-in Manager, select zeitlogik, Reset & Rescan Selection.
 

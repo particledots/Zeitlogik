@@ -110,14 +110,13 @@ public:
     ZlSegments (juce::RangedAudioParameter&, juce::StringArray labels, Kind, Look);
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
-    void setUnavailable (int index) { unavailable = index; repaint(); }     // a choice not built yet: dimmed, no click
 
 private:
     juce::RangedAudioParameter& param;
     juce::StringArray labels;
     Kind kind;
     Look look;
-    int selected = 0, unavailable = -1;
+    int selected = 0;
     juce::ParameterAttachment attachment;
 };
 
