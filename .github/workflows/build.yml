@@ -130,6 +130,7 @@ jobs:
           echo "VST3: $VST3"
           test -n "$AU"   || { echo "::error::AU bundle not found";   exit 1; }
           test -n "$VST3" || { echo "::error::VST3 bundle not found"; exit 1; }
+          grep -q "not affiliated)</string>" "$AU/Contents/Info.plist" || { echo "::error::the AU's description is cut short"; exit 1; }
           echo "au=$AU"     >> "$GITHUB_OUTPUT"
           echo "vst3=$VST3" >> "$GITHUB_OUTPUT"
 

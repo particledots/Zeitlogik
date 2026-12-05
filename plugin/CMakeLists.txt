@@ -12,7 +12,7 @@ juce_add_plugin(Zeitlogik
     FORMATS                     AU VST3
     PRODUCT_NAME                "zeitlogik"
     PLUGIN_NAME                 "zeitlogik"
-    DESCRIPTION                 "Clock and logic MIDI effect (inspired by the Instruo gloc and eas; not affiliated)"
+    DESCRIPTION                 "Clock and logic MIDI effect (inspired by the Instruo gloc and eas, not affiliated)"
     IS_SYNTH                    FALSE
     IS_MIDI_EFFECT              TRUE
     NEEDS_MIDI_INPUT            TRUE
